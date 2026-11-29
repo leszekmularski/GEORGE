@@ -707,6 +707,25 @@
     body.cursor-glass * {
         cursor: cell !important;
     }
+
+    .btn-super-render {
+        background: linear-gradient(135deg, #5b3cc4, #2575fc);
+        color: white;
+        border: 1px solid #6d63d9;
+        font-size: 17px;
+        transition: all 0.2s ease;
+    }
+
+        .btn-super-render:hover:not(:disabled) {
+            background: linear-gradient(135deg, #754ee8, #4095ff);
+            transform: scale(1.08);
+            box-shadow: 0 0 10px rgba(80, 110, 255, 0.45);
+        }
+
+        .btn-super-render:disabled {
+            opacity: 0.65;
+            cursor: wait;
+        }
 </style>
 
 <script>
@@ -831,11 +850,11 @@
 
         resizeObserver.observe(displayWindow);
 
-        // Obserwuj również zmiany w canvas-container
-        const canvasContainer = document.querySelector('.canvas-container');
-        if (canvasContainer) {
-            resizeObserver.observe(canvasContainer);
-        }
+        // // Obserwuj również zmiany w canvas-container
+        // const canvasContainer = document.querySelector('.canvas-container');
+        // if (canvasContainer) {
+        //     resizeObserver.observe(canvasContainer);
+        // }
 
         return {
             disconnect: () => {
@@ -875,6 +894,20 @@
         <button @onclick="ZoomOut" class="btn-zoom" title="Pomniejsz">−</button>
         <button @onclick="PokazModal" class="btn-zoom" title="Pokaż elementy">◇</button>
         <button class="btn btn-zoom" @onclick="OtworzPrzeglad" title="Właściwości">⌕</button>
+        <button class="btn-zoom btn-super-render"
+                @onclick="SuperRenderowanieOkna"
+                disabled="@_superRendering"
+                title="Wykonaj pełne, dokładne renderowanie okna">
+
+            @if (_superRendering)
+            {
+                <span class="spinner-border spinner-border-sm"></span>
+            }
+            else
+            {
+                <i class="bi bi-stars"></i>
+            }
+        </button>
     </div>
     <!-- Panel boczny z modelami -->
     <div class="wing-model-container">
@@ -1878,7 +1911,6 @@
 </Modal>
 
 
-
 @code {
     [Parameter]
     public string? SelectedSystemId { get; set; }
@@ -1997,6 +2029,12 @@
     private Dictionary<string, PakietSzybowy> _szybyNaRegion = new();
 
     private readonly SemaphoreSlim _zmienWymiarySemaphore = new(1, 1);
+
+    private readonly SemaphoreSlim _canvasRenderLock = new(1, 1);
+
+    private bool _canvasRenderInProgress = false;
+
+    private bool _superRendering = false;
 
     protected override async Task OnInitializedAsync()
     {
@@ -2120,11 +2158,20 @@
 
     private async Task PobierzDaneSystemu()
     {
+
+        WybranyPakietSzybowy = null;
+        wybranyPakietSzybowyId = null;
+
+        // 2. ⭐ ZDEJMIJ KLASĘ z body — bez tego kursor zostaje "szklany"
+        await JS.InvokeVoidAsync("document.body.classList.remove", "cursor-glass");
+
+        // 3. Resetuj kursory JS (czyści ewentualne SetCustomCursor z poprzedniego modelu)
+        await JS.InvokeVoidAsync("ResetCursorGlobal");
+
         // Przeniesione tutaj - po załadowaniu systemów
         if (!string.IsNullOrEmpty(SelectedSystemId))
         {
-            //
-
+            
             _logger.LogDebug($"🔄 Ładuję modele dla systemu: {SelectedSystemId}");
 
             // Najpierw załaduj konfigurację systemu
@@ -2250,35 +2297,42 @@
     }
 
     private bool czejaNaZoom = false;
+
     [JSInvokable]
     public async Task HandleResize(double width, double height)
     {
-        if (czejaNaZoom) return;
-        czejaNaZoom = true;
+        if (_disposed ||
+            !_isInitialized ||
+            _constWlasciwosciOkna ||
+            _czekajNaZmianeRozmiaru ||
+            width <= 0 ||
+            height <= 0)
+            return;
+
         try
         {
-            if (_context == null || !_isInitialized || _constWlasciwosciOkna || _czekajNaZmianeRozmiaru)
+            long newWidth = (long)Math.Round(width);
+            long newHeight = (long)Math.Round(height);
+
+            // Nie renderuj, jeśli rozmiar się nie zmienił.
+            if (newWidth == CanvasWidth &&
+                newHeight == CanvasHeight)
                 return;
 
-            CanvasWidth = (long)width * 5;
-            CanvasHeight = (long)height * 5;
+            CanvasWidth = newWidth;
+            CanvasHeight = newHeight;
 
-
-            if (ShapeService != null && ShapeService.Shapes.Any())
+            if (ShapeService?.Shapes?.Any() == true)
             {
                 await ApplyZoom();
-                await Task.Delay(10);
             }
         }
         catch (Exception ex)
         {
-            _logger.LogDebug($"⚠️ Błąd obsługi zmiany rozmiaru: {ex.Message}");
-        }
-        finally
-        {
-            czejaNaZoom = false;   // ⬅️ ZAWSZE
+            _logger.LogError(ex, "Błąd zmiany rozmiaru Canvas.");
         }
     }
+
 
     private async Task FitShapesToDisplayWindow()
     {
@@ -3102,6 +3156,52 @@
         displayTWZ = "block";
     }
 
+    private async Task SuperRenderowanieOkna()
+    {
+        if (_superRendering ||
+            _context == null ||
+            _disposed ||
+            _czekajNaZmianeRozmiaru)
+        {
+            return;
+        }
+
+        try
+        {
+            _superRendering = true;
+            _isRedrawing = true;
+
+            _logger.LogInformation(
+                "SUPER RENDERING -> Rozpoczynam pełne renderowanie okna.");
+
+            // Odświeżenie interfejsu - pokazanie animacji
+            await InvokeAsync(StateHasChanged);
+            await Task.Yield();
+
+            // =====================================================
+            // 1. PEŁNE PRZERYŚOWANIE CANVAS
+            // =====================================================
+
+            await Redraw();
+
+            _logger.LogInformation(
+                "SUPER RENDERING -> Zakończono pełne renderowanie okna.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                ex,
+                "SUPER RENDERING -> Błąd podczas renderowania okna.");
+        }
+        finally
+        {
+            _isRedrawing = false;
+            _superRendering = false;
+
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
     private async Task OtworzPrzeglad()
     {
         await JS.InvokeVoidAsync("ResetCursorGlobal");
@@ -3163,7 +3263,12 @@
 
     private async Task PokazWlasciwosciOkna()
     {
+        // 2. ⭐ ZDEJMIJ KLASĘ z body — bez tego kursor zostaje "szklany"
+        await JS.InvokeVoidAsync("document.body.classList.remove", "cursor-glass");
+
+        // 3. Resetuj kursory JS (czyści ewentualne SetCustomCursor z poprzedniego modelu)
         await JS.InvokeVoidAsync("ResetCursorGlobal");
+        await Task.Yield();
 
         classShowWO = "show";
         displayWO = "block";
@@ -3344,49 +3449,114 @@
         void Refresh();
     }
 
+
     private async Task DrawAllCanvasElements()
     {
-        if (_context == null || ShapeService?.Shapes == null)
+        if (_disposed || _context == null || ShapeService?.Shapes == null)
             return;
 
+        // Nie rysujemy, kiedy nie ma jeszcze danych.
         if (ListaModeli == null || !ListaModeli.Any())
-        {
-            _logger.LogDebug("RenderFrame -> Brak modeli do narysowania.");
             return;
-        }
+
+        // Nie pozwalamy na równoczesne rysowanie.
+        await _canvasRenderLock.WaitAsync();
+
+        bool contextSaved = false;
 
         try
         {
-            // 1. Narysuj strukturę i restrykcje (jeśli potrzebne)
+            if (_disposed || _context == null)
+                return;
+
+            _canvasRenderInProgress = true;
+
+            // Zapisz aktualny stan Canvas.
+            await _context.SaveAsync();
+            contextSaved = true;
+
+            // Ustaw transformację bazową.
+            // Zachowujemy aktualny zoom i przesunięcie.
+            await _context.SetTransformAsync(1, 0, 0, 1, 0, 0);
+            await _context.TranslateAsync(_offsetX, _offsetY);
+            await _context.ScaleAsync(_aktywnaSkala, _aktywnaSkala);
+
+            // 1. Struktura i restrykcje.
             if (isTextureLoaded)
             {
                 await DrawStructureAndRestrykcje();
             }
 
+            // 2. Rysowanie profili i kształtów.
             await _context.BeginBatchAsync();
-            // 2. Narysuj wszystkie kształty
-            foreach (var shape in ShapeService.Shapes)
+
+            try
             {
-                if (shape?.Points != null && shape.Points.Count > 0)
+                foreach (var shape in ShapeService.Shapes)
                 {
+                    if (_disposed)
+                        break;
+
+                    if (shape?.Points == null || shape.Points.Count == 0)
+                        continue;
+
                     await shape.Draw(_context);
                 }
             }
-            await _context.EndBatchAsync();
-            // 3. Renderuj ramkę (jeśli potrzebna)
+            finally
+            {
+                // Batch musi zostać zamknięty również przy błędzie.
+                await _context.EndBatchAsync();
+            }
+
+            if (_disposed)
+                return;
+
+            // 3. Tekstury, profile, opisy i oznaczenia.
             await RenderFrame();
 
-              // NOWE: overlay szyb
+            if (_disposed)
+                return;
+
+            // 4. Szyby zawsze na końcu.
             await DrawGlassOverlays();
-
-
-            // _logger.LogDebug($"🎨 Narysowano {ShapeService.Shapes.Count} kształtów");
+        }
+        catch (ObjectDisposedException)
+        {
+            // Komponent lub kontekst został zamknięty.
+        }
+        catch (JSDisconnectedException)
+        {
+            // Przerwane połączenie z przeglądarką.
         }
         catch (Exception ex)
         {
-            _logger.LogDebug($"⚠️ Błąd rysowania: {ex.Message}");
+            _logger.LogError(
+                ex,
+                "Błąd podczas renderowania Canvas.");
+        }
+        finally
+        {
+            if (contextSaved && _context != null)
+            {
+                try
+                {
+                    await _context.RestoreAsync();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "Nie udało się przywrócić stanu Canvas.");
+                }
+            }
+
+            _canvasRenderInProgress = false;
+
+            _canvasRenderLock.Release();
         }
     }
+
 
     private async Task ClearCanvas()
     {
@@ -3596,8 +3766,8 @@
                 * 0.90 = 10% marginesu.
                  */
 
-                double scaleX =
-                    CanvasWidth / shapesWidth;
+                                                double scaleX =
+                                                    CanvasWidth / shapesWidth;
 
                 double scaleY =
                     CanvasHeight / shapesHeight;
@@ -4734,6 +4904,8 @@
 
     private async Task PrzypiszSzybeDoRegionu(double modelX, double modelY)
     {
+        if (WybranyPakietSzybowy == null) return;
+
         // Znajdź region pod kursorem — bez ograniczenia "tylko rama"
         var region = FindPolygonRegionAtPosition(modelX, modelY, tylkoRama: false);
 
@@ -4743,7 +4915,7 @@
             return;
         }
 
-        // Rama nie może mieć szyby
+        // Rama nie może mieć szyby - to sprawdzenia
         if (region.Rama)
         {
             await _message.Warning($"⚠️ Region {region.Id} to rama — szybę można przypisać tylko do skrzydła.", 1.5);
@@ -4755,12 +4927,12 @@
             && istniejacy.Id == WybranyPakietSzybowy!.Id)
         {
             _szybyNaRegion.Remove(region.Id);
-            await _message.Info($"↩ Usunięto szybę z regionu {region.Id}", 1);
+            //await _message.Info($"↩ Usunięto szybę z regionu {region.Id}", 1);
         }
         else
         {
-            _szybyNaRegion[region.Id] = WybranyPakietSzybowy!;
-            await _message.Success($"✅ {WybranyPakietSzybowy!.Nazwa} → region {region.Id}", 1);
+            _szybyNaRegion.Add(region.Id, WybranyPakietSzybowy);
+            //await _message.Success($"✅ {WybranyPakietSzybowy!.Nazwa} → region {region.Id}", 1);
         }
 
         _logger.LogDebug($"🪟 Szyby w regionach: {_szybyNaRegion.Count}");
@@ -4837,6 +5009,9 @@
 
     private async Task ZmienWymiaryOknaRecznie(bool strukturaZmieniona = false)
     {
+        WybranyModel = null;
+        WybranyPakietSzybowy = null;
+
         if (!await _zmienWymiarySemaphore.WaitAsync(0))
         {
             _logger.LogDebug("⏭️ ZmienWymiaryOknaRecznie: poprzednia operacja trwa, pomijam");
@@ -10257,119 +10432,247 @@
 
     bool czekajGlobalnie = false;
 
+
     private async Task RenderFrame(bool calculate = true)
     {
+        bool stanZapisany = false;
 
         try
         {
-            if (_context == null || _disposed || _czekajNaZmianeRozmiaru || czekajGlobalnie)
+            // =========================================================
+            // 1. WALIDACJA
+            // =========================================================
+
+            if (_context == null ||
+                _disposed ||
+                _czekajNaZmianeRozmiaru ||
+                czekajGlobalnie)
+            {
                 return;
+            }
 
             if (ksztalty == null || !ksztalty.Any())
             {
-                _logger.LogDebug("RenderFrame -> Brak kształtów z wierzchołkami z łukami do narysowania.");
+                _logger.LogDebug(
+                    "RenderFrame -> Brak kształtów do narysowania.");
+
                 return;
             }
 
             if (ListaModeli == null || !ListaModeli.Any())
             {
-                _logger.LogDebug("RenderFrame -> Brak modeli do narysowania.");
+                _logger.LogDebug(
+                    "RenderFrame -> Brak modeli do narysowania.");
+
                 return;
             }
-            // ZAPISZ stan na początku
-            await _context.SaveAsync();
 
-            // W rysowaniu:
-            await _context.SetTransformAsync(1, 0, 0, 1, 0, 0);
-            await _context.TranslateAsync(_offsetX, _offsetY);
-            await _context.ScaleAsync(_aktywnaSkala, _aktywnaSkala);
+            // =========================================================
+            // 2. PRZYGOTOWANIE LISTY ELEMENTÓW
+            //    WAŻNE: nie modyfikujemy oryginalnej kolekcji ksztalty!
+            // =========================================================
 
-            // _logger.LogDebug($"RenderFrame _currentScale: {_aktywnaSkala}");
+            List<dynamic> ksztaltyDoRysowania;
 
             if (oknaMogaBycLukowe)
             {
-                ksztalty = ksztalty.Where(k => k.WierzcholkiZLukami.Count() > 0).ToList();
-
-                // if (ksztalty == null || !ksztalty.Any())
-                // {
-                //     _logger.LogDebug("RenderFrame -> Brak kształtów z wierzchołkami z łukami do narysowania.");
-                //     return;
-                // }
-
-                // Przygotowanie tekstury
-                var baseUrl = Navigation.BaseUri;
-                var imageUrl = $"{baseUrl}api/images/{woodPatternName}";
-
-                // _logger.LogDebug($"RenderFrame -> ksztalty: {ksztalty.Count()}");
-
-                // Rysowanie każdego kształtu
-                foreach (var ksztalt in ksztalty)
-                {
-                    //_logger.LogDebug($"Rysuję kształt: {ksztalt.TypKsztaltu}");
-
-                    //if (ksztalt.WierzcholkiZLukami == null || ksztalt.WierzcholkiZLukami.Count < 3)
-                    if (ksztalt.WierzcholkiZLukami == null)
-                        continue;
-
-                    //_logger.LogDebug($"*********** >>>>>> IndeksElementu: {ksztalt.IndeksElementu} Grupa: {ksztalt.Grupa} DlogoscElementu: {ksztalt.DlogoscElementu}");
-
-                    await DrawShapeWithVariableOffset(_context, ksztalt, imageUrl, calculate);
-                    await DrawSingleContourTextOnly(_context, ksztalt.Wierzcholki, $"[{ksztalt.NrPozWModelu}]-{ksztalt.IndeksElementu.ToString()} [{Math.Round(ksztalt.Kat, 1).ToString()}°/{ksztalt.DlogoscElementu}mm]", (ksztalt.Kat == 180 ? 0 : ksztalt.Kat)); // Tekst z ID i kątem na profilu
-                    //await DrawSingleContourTextOnly(_context, ksztalt.Wierzcholki, $"[{ksztalt.NrPozWModelu}]-{ksztalt.IndeksElementu.ToString()} [{Math.Round(ksztalt.Kat, 1).ToString()}°/{ksztalt.Strona}-{ksztalt.RodzajpolaczenAiB}]", (ksztalt.Kat == 180 ? 0 : ksztalt.Kat), true); // Tekst z ID i kątem na profilu
-                }
-
+                ksztaltyDoRysowania = ksztalty
+                    .Where(k =>
+                        k != null &&
+                        k.WierzcholkiZLukami != null &&
+                        k.WierzcholkiZLukami.Count > 0)
+                    .ToList<dynamic>();
             }
             else
             {
-                ksztalty = ksztalty.Where(k => k.Wierzcholki.Count() > 0).ToList();
+                ksztaltyDoRysowania = ksztalty
+                    .Where(k =>
+                        k != null &&
+                        k.Wierzcholki != null &&
+                        k.Wierzcholki.Count > 0)
+                    .ToList<dynamic>();
+            }
 
-                if (ksztalty == null || !ksztalty.Any())
-                    return;
+            if (ksztaltyDoRysowania.Count == 0)
+            {
+                _logger.LogDebug(
+                    "RenderFrame -> Brak elementów spełniających warunki rysowania.");
 
-                // Przygotowanie tekstury
-                var baseUrl = Navigation.BaseUri;
-                var imageUrl = $"{baseUrl}api/images/{woodPatternName}";
+                return;
+            }
 
+            // =========================================================
+            // 3. PRZYGOTOWANIE ADRESU TEKSTURY
+            // =========================================================
 
-                // Rysowanie każdego kształtu
-                foreach (var ksztalt in ksztalty)
+            var baseUrl = Navigation.BaseUri;
+            var imageUrl = $"{baseUrl}api/images/{woodPatternName}";
+
+            // =========================================================
+            // 4. ZAPISANIE STANU CANVAS
+            // =========================================================
+
+            await _context.SaveAsync();
+            stanZapisany = true;
+
+            // =========================================================
+            // 5. USTAWIENIE TRANSFORMACJI
+            // =========================================================
+
+            await _context.SetTransformAsync(
+                1, 0,
+                0, 1,
+                0, 0);
+
+            await _context.TranslateAsync(
+                _offsetX,
+                _offsetY);
+
+            await _context.ScaleAsync(
+                _aktywnaSkala,
+                _aktywnaSkala);
+
+            // =========================================================
+            // 6. RYSOWANIE ELEMENTÓW
+            // =========================================================
+
+            foreach (var ksztalt in ksztaltyDoRysowania)
+            {
+                // Zabezpieczenie przed uszkodzonym elementem
+                if (ksztalt == null)
+                    continue;
+
+                if (oknaMogaBycLukowe)
                 {
-                    //_logger.LogDebug($"Rysuję kształt: {ksztalt.TypKsztaltu}");
-
-                    if (ksztalt.Wierzcholki == null || ksztalt.Wierzcholki.Count < 3)
+                    if (ksztalt.WierzcholkiZLukami == null ||
+                        ksztalt.WierzcholkiZLukami.Count == 0)
+                    {
                         continue;
+                    }
+                }
+                else
+                {
+                    if (ksztalt.Wierzcholki == null ||
+                        ksztalt.Wierzcholki.Count < 3)
+                    {
+                        continue;
+                    }
+                }
 
-                    //  _logger.LogDebug($"*********** >>>>>> IndeksElementu: {ksztalt.IndeksElementu} Grupa: {ksztalt.Grupa} DlogoscElementu: {ksztalt.DlogoscElementu}");
+                // =====================================================
+                // RYSOWANIE KSZTAŁTU I TEKSTURY
+                // =====================================================
 
-                    await DrawShapeWithVariableOffset(_context, ksztalt, imageUrl, calculate);
-                    await DrawSingleContourTextOnly(_context, ksztalt.Wierzcholki, $"[{ksztalt.NrPozWModelu}]-{ksztalt.IndeksElementu.ToString()} [{Math.Round(ksztalt.Kat, 1).ToString()}°/{ksztalt.Strona}-{ksztalt.RodzajpolaczenAiB}]", (ksztalt.Kat == 180 ? 0 : ksztalt.Kat)); // Tekst z ID i kątem na profilu
+                await DrawShapeWithVariableOffset(
+                    _context,
+                    ksztalt,
+                    imageUrl,
+                    calculate);
+
+                // =====================================================
+                // OPIS ELEMENTU
+                // =====================================================
+
+                string opis;
+
+                if (oknaMogaBycLukowe)
+                {
+                    opis =
+                        $"[{ksztalt.NrPozWModelu}]-" +
+                        $"{ksztalt.IndeksElementu} " +
+                        $"[{Math.Round(ksztalt.Kat, 1)}°/" +
+                        $"{ksztalt.DlogoscElementu}mm]";
+                }
+                else
+                {
+                    opis =
+                        $"[{ksztalt.NrPozWModelu}]-" +
+                        $"{ksztalt.IndeksElementu} " +
+                        $"[{Math.Round(ksztalt.Kat, 1)}°/" +
+                        $"{ksztalt.Strona}-" +
+                        $"{ksztalt.RodzajpolaczenAiB}]";
+                }
+
+                // =====================================================
+                // RYSOWANIE OPISU NA PROFILU
+                // =====================================================
+
+                if (ksztalt.Wierzcholki != null &&
+                    ksztalt.Wierzcholki.Count > 0)
+                {
+                    await DrawSingleContourTextOnly(
+                        _context,
+                        ksztalt.Wierzcholki,
+                        opis,
+                        ksztalt.Kat == 180 ? 0 : ksztalt.Kat);
                 }
             }
 
+            // =========================================================
+            // 7. KONIEC RYSOWANIA
+            // =========================================================
 
-            await _context.RestoreAsync();
-
-            // await _context.SaveAsync();
-
-            await Task.Delay(50); // Krótkie opóźnienie dla płynności
-
-            // StateHasChanged();
+            _logger.LogDebug(
+                "RenderFrame -> Narysowano {Count} elementów. Łuki: {Arcs}, Calculate: {Calculate}",
+                ksztaltyDoRysowania.Count,
+                oknaMogaBycLukowe,
+                calculate);
+        }
+        catch (ObjectDisposedException ex)
+        {
+            _logger.LogDebug(
+                "RenderFrame -> Canvas został zwolniony: {Message}",
+                ex.Message);
+        }
+        catch (Microsoft.JSInterop.JSDisconnectedException ex)
+        {
+            _logger.LogDebug(
+                "RenderFrame -> Utracono połączenie JS: {Message}",
+                ex.Message);
         }
         catch (Exception ex)
         {
-            _logger.LogDebug($"Błąd renderowania: {ex.Message}\n{ex.StackTrace}");
+            _logger.LogError(
+                ex,
+                "RenderFrame -> Błąd podczas renderowania.");
+        }
+        finally
+        {
+            // =========================================================
+            // 8. PRZYWRÓCENIE STANU CANVAS
+            //    Wykonuje się również wtedy, gdy rysowanie zakończy się
+            //    wyjątkiem.
+            // =========================================================
+
+            if (stanZapisany && _context != null && !_disposed)
+            {
+                try
+                {
+                    await _context.RestoreAsync();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(
+                        "RenderFrame -> Nie udało się przywrócić stanu Canvas: {Message}",
+                        ex.Message);
+                }
+            }
         }
     }
+
 
     private async Task DrawGlassOverlays()
     {
         if (_context == null || !_szybyNaRegion.Any())
             return;
 
+        bool saved = false;
+
         try
         {
-            // Ta sama transformacja co w RenderFrame — rysujemy w koordynatach modelu
             await _context.SaveAsync();
+            saved = true;
+
             await _context.SetTransformAsync(1, 0, 0, 1, 0, 0);
             await _context.TranslateAsync(_offsetX, _offsetY);
             await _context.ScaleAsync(_aktywnaSkala, _aktywnaSkala);
@@ -10378,37 +10681,61 @@
 
             foreach (var kvp in _szybyNaRegion)
             {
+                if (_disposed)
+                    break;
+
                 var regionId = kvp.Key;
                 var pakiet = kvp.Value;
 
-                // 1) Znajdź generator dla tego regionu
-                //    Zakładamy, że klucz _generatorStates == region.Id
-                //    Jeśli u Ciebie klucz to coś innego — patrz "Fallback" niżej
                 if (!_generatorStates.TryGetValue(regionId, out var gs))
                     continue;
 
                 var generator = gs?.Generator;
-                var punkty = generator?.liniaSzkleniaKontur;
 
-                if (punkty == null || punkty.Count < 3)
+                var punkty = generator?.liniaSzkleniaKontur;
+                var punktyILuki = generator?.liniaSzkleniaKonturZLukami;
+
+                if (punkty == null || punkty.Count < 3 ||
+                    punktyILuki == null || punktyILuki.Count < 3)
                     continue;
 
-                // 2) Filtr „default values" z DrawSingleGlassContour
                 if (punkty.Any(p => p.X <= 1 || p.Y <= 1))
                     continue;
 
-                // 3) Rysuj
-                await RysujPunktyJakoSzybe(punkty, pakiet);
+                if (!oknaMogaBycLukowe)
+                {
+                    await RysujPunktyJakoSzybe(punkty, pakiet);
+                }
+                else
+                {
+                    await RysujPunktyJakoSzybeContour(punktyILuki, pakiet);
+                }
+
                 narysowane++;
             }
 
-            await _context.RestoreAsync();
-
-            _logger.LogDebug($"🪟 DrawGlassOverlays: narysowano {narysowane} szyb z {_szybyNaRegion.Count} przypisań");
+            _logger.LogDebug(
+                "Narysowano {Liczba} szyb z {Wszystkie} przypisań.",
+                narysowane,
+                _szybyNaRegion.Count);
         }
         catch (Exception ex)
         {
-            _logger.LogDebug($"⚠️ Błąd rysowania szyb: {ex.Message}\n{ex.StackTrace}");
+            _logger.LogError(ex, "Błąd rysowania szyb.");
+        }
+        finally
+        {
+            if (saved && _context != null)
+            {
+                try
+                {
+                    await _context.RestoreAsync();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Błąd przywracania kontekstu szyb.");
+                }
+            }
         }
     }
 
@@ -10438,62 +10765,196 @@
         if (_context == null || punkty == null || punkty.Count < 3)
             return;
 
-        // Grubość linii: ~1.5 px na ekranie, niezależnie od zoomu
         float gruboscLinii = (float)(1.5 / Math.Max(_aktywnaSkala, 0.001));
 
         await _context.BeginPathAsync();
         await _context.MoveToAsync(punkty[0].X, punkty[0].Y);
-
         for (int i = 1; i < punkty.Count; i++)
             await _context.LineToAsync(punkty[i].X, punkty[i].Y);
-
         await _context.ClosePathAsync();
 
-        // 1) Wypełnienie — półprzezroczysty niebieski
         await _context.SetFillStyleAsync("rgba(13, 110, 253, 0.18)");
         await _context.FillAsync();
 
-        // 2) Kontur — wyraźna niebieska linia
         await _context.SetStrokeStyleAsync("#0d6efd");
         await _context.SetLineWidthAsync(gruboscLinii);
         await _context.StrokeAsync();
 
-        // 3) Etykieta — tylko jeśli kontur jest wystarczająco duży na ekranie
+        // ⬇️ Wyśrodkowana etykieta
         double minX = punkty.Min(p => p.X);
         double minY = punkty.Min(p => p.Y);
         double maxX = punkty.Max(p => p.X);
         double maxY = punkty.Max(p => p.Y);
 
-        double szerEkran = (maxX - minX) * _aktywnaSkala;
-        double wysEkran = (maxY - minY) * _aktywnaSkala;
+        await RysujEtykieteSzyby(
+            cx: (minX + maxX) / 2,
+            cy: (minY + maxY) / 2,
+            szerModel: maxX - minX,
+            wysModel: maxY - minY,
+            pakiet: pakiet);
+    }
 
-        if (szerEkran > 60 && wysEkran > 28)
+    private async Task RysujPunktyJakoSzybeContour(List<ContourSegment> segments, PakietSzybowy pakiet)
+    {
+        if (_context == null || segments == null || segments.Count < 3)
+            return;
+
+        try
         {
-            double fontSize = 36 / Math.Max(_aktywnaSkala, 0.001);
-            double smallFont = fontSize * 0.8;
-            double padding = 4 / Math.Max(_aktywnaSkala, 0.001);
+            float gruboscLinii = (float)(1.5 / Math.Max(_aktywnaSkala, 0.001));
 
-            double x = minX + padding;
-            double y = minY + fontSize + padding;
+            await _context.BeginPathAsync();
+            await _context.MoveToAsync(segments[0].Start.X, segments[0].Start.Y);
 
-            await _context.SetTextAlignAsync(TextAlign.Left);
-            await _context.SetTextBaselineAsync(TextBaseline.Top);
+            foreach (var seg in segments)
+            {
+                if (seg.Type == SegmentType.Line)
+                    await _context.LineToAsync(seg.End.X, seg.End.Y);
+                else if (seg.Type == SegmentType.Arc && seg.Center != null)
+                    await RysujLuk(_context, seg);
+            }
 
-            // Etykieta (np. "4/16/4")
-            await _context.SetFillStyleAsync("#0b63ce");
-            await _context.SetFontAsync($"bold {fontSize}px Consolas");
-            await _context.FillTextAsync(pakiet.Etykieta, x, y);
+            await _context.ClosePathAsync();
 
-            // Ug — mniejszą czcionką pod spodem
-            await _context.SetFillStyleAsync("#55708a");
-            await _context.SetFontAsync($"{smallFont}px Segoe UI");
-            await _context.FillTextAsync($"Ug={pakiet.Ug:F2}", x, y + fontSize * 1.1);
+            await _context.SetFillStyleAsync("rgba(13, 110, 253, 0.18)");
+            await _context.FillAsync();
 
-            // Przywróć domyślne
-            await _context.SetTextAlignAsync(TextAlign.Start);
-            await _context.SetTextBaselineAsync(TextBaseline.Alphabetic);
+            await _context.SetStrokeStyleAsync("#0d6efd");
+            await _context.SetLineWidthAsync(gruboscLinii);
+            await _context.StrokeAsync();
+
+            var bbox = ObliczBboxSegmentow(segments);
+
+            await RysujEtykieteSzyby(
+                cx: bbox.X + bbox.Width / 2,
+                cy: bbox.Y + bbox.Height / 2,
+                szerModel: bbox.Width,
+                wysModel: bbox.Height,
+                pakiet: pakiet);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug($"⚠️ Błąd rysowania konturu szyby: {ex.Message}");
         }
     }
+
+    /// Rysuje wyśrodkowaną etykietę pakietu szybowego:
+    ///   • 3 linie (duży region):  etykieta / gabaryty / Ug
+    ///   • 2 linie (mały region):  etykieta / Ug
+    ///   • brak (za mały):          nic
+    /// Font ma STAŁY rozmiar na ekranie, niezależnie od zoomu.
+    /// </summary>
+    private async Task RysujEtykieteSzyby(
+        double cx, double cy,
+        double szerModel, double wysModel,
+        PakietSzybowy pakiet)
+    {
+        if (_context == null) return;
+
+        double szerEkran = szerModel * _aktywnaSkala;
+        double wysEkran = wysModel * _aktywnaSkala;
+
+        // ⚠️ Poniżej 30 px wysokości — nie da się zmieścić dwóch linii czytelnie
+        if (szerEkran < 50 || wysEkran < 30) return;
+
+        bool pokazWymiary = szerEkran >= 50 && wysEkran >= 48;
+
+        // ⚠️ Canvas jest ~5x większy od CSS (CanvasWidth = displayWidth * 5)
+        //    Jeśli w Twojej aplikacji jest inny mnożnik — popraw tę stałą.
+        const double CanvasDpi = 1.1;
+
+        // Docelowe rozmiary w CSS px na ekranie
+        const double EtykietaCss = 13.0;
+        const double WymiaryCss = 11.0;
+        const double UgCss = 11.0;
+
+        double skala = Math.Max(_aktywnaSkala, 0.001);
+        double fontEtykieta = (EtykietaCss * CanvasDpi) / skala;
+        double fontWymiary = (WymiaryCss * CanvasDpi) / skala;
+        double fontUg = (UgCss * CanvasDpi) / skala;
+
+        // ⚠️ KRYTYCZNE: InvariantCulture — przecinek w foncie psuje CSS canvas
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        string etykietaStr = fontEtykieta.ToString("0.##", inv);
+        string wymiaryStr = fontWymiary.ToString("0.##", inv);
+        string ugStr = fontUg.ToString("0.##", inv);
+
+        // Wartości liczbowe gabarytów też przez InvariantCulture
+        // (F0 może wstawić separator tysięcy w niektórych kulturach)
+        string szerTxt = szerModel.ToString("F0", inv);
+        string wysTxt = wysModel.ToString("F0", inv);
+
+        double gap = fontEtykieta * 0.85;
+
+        await _context.SetTextAlignAsync(TextAlign.Center);
+        await _context.SetTextBaselineAsync(TextBaseline.Middle);
+
+        if (pokazWymiary)
+        {
+            // ───────── 3 linie ─────────
+            // Etykieta (góra)
+            await _context.SetFillStyleAsync("#0b63ce");
+            await _context.SetFontAsync($"bold {etykietaStr}px Consolas");
+            await _context.FillTextAsync(pakiet.Etykieta, cx, cy - gap);
+
+            // Ug (środek)
+            await _context.SetFillStyleAsync("#55708a");
+            await _context.SetFontAsync($"{ugStr}px Segoe UI");
+            await _context.FillTextAsync($"Ug={pakiet.Ug:F2}", cx, cy);
+
+            // Gabaryty (dół)
+            await _context.SetFillStyleAsync("#243b53");
+            await _context.SetFontAsync($"{wymiaryStr}px Consolas");
+            await _context.FillTextAsync($"{szerTxt} × {wysTxt} mm", cx, cy + gap * 1.2);
+
+            
+        }
+        else
+        {
+            // ───────── 2 linie (ciaśniej) ─────────
+            await _context.SetFillStyleAsync("#0b63ce");
+            await _context.SetFontAsync($"bold {etykietaStr}px Consolas");
+            await _context.FillTextAsync(pakiet.Etykieta, cx, cy - gap * 0.7);
+
+            await _context.SetFillStyleAsync("#55708a");
+            await _context.SetFontAsync($"{ugStr}px Segoe UI");
+            await _context.FillTextAsync($"Ug={pakiet.Ug:F2}", cx, cy + gap * 0.7);
+        }
+
+        // Przywróć domyślne wyrównanie
+        await _context.SetTextAlignAsync(TextAlign.Start);
+        await _context.SetTextBaselineAsync(TextBaseline.Alphabetic);
+
+        _logger.LogDebug(
+            $"🪟 Etykieta '{pakiet.Etykieta}' {szerTxt}×{wysTxt}mm w ({cx:F0},{cy:F0}) " +
+            $"font={etykietaStr}px, skala={_aktywnaSkala:F3}, tryb={(pokazWymiary ? "3-linie" : "2-linie")}");
+    }
+
+    private (double X, double Y, double Width, double Height) ObliczBboxSegmentow(List<ContourSegment> segments)
+    {
+        double minX = double.MaxValue, minY = double.MaxValue;
+        double maxX = double.MinValue, maxY = double.MinValue;
+
+        foreach (var seg in segments)
+        {
+            minX = Math.Min(minX, Math.Min(seg.Start.X, seg.End.X));
+            minY = Math.Min(minY, Math.Min(seg.Start.Y, seg.End.Y));
+            maxX = Math.Max(maxX, Math.Max(seg.Start.X, seg.End.X));
+            maxY = Math.Max(maxY, Math.Max(seg.Start.Y, seg.End.Y));
+
+            // Łuk może wystawać poza Start/End (np. półkole) — bierzemy pełny okrąg
+            if (seg.Type == SegmentType.Arc && seg.Center.HasValue && seg.Radius > 0)
+            {
+                minX = Math.Min(minX, seg.Center.Value.X - seg.Radius);
+                minY = Math.Min(minY, seg.Center.Value.Y - seg.Radius);
+                maxX = Math.Max(maxX, seg.Center.Value.X + seg.Radius);
+                maxY = Math.Max(maxY, seg.Center.Value.Y + seg.Radius);
+            }
+        }
+
+        return (minX, minY, maxX - minX, maxY - minY);
+    }
+
 
 
     private async Task DrawShapeWithVariableOffset(Canvas2DContext context, KsztaltElementu ksztalt, string textureUrl, bool calculate)
@@ -10583,31 +11044,6 @@
             _logger.LogDebug($"❌ Błąd w DrawShapeWithVariableOffset: {ex.Message}");
         }
     }
-
-    // private (float left, float right, float top, float bottom) GetOffsetsForGroup(string grupa)
-    // {
-    //     float grLewo = 82;
-    //     float grPrawo = 82;
-    //     float grGora = 82;
-    //     float grDol = 92;
-
-    //     return grupa switch
-    //     {
-    //         "Lewo" => (grLewo, 0, 0, 0),
-    //         "Lewa" => (grLewo, 0, 0, 0),
-
-    //         "Prawo" => (0, grPrawo, 0, 0),
-    //         "Prawa" => (0, grPrawo, 0, 0),
-
-    //         "Gora" => (0, 0, grGora, 0),
-    //         "Góra" => (0, 0, grGora, 0),
-
-    //         "Dol" => (0, 0, 0, grDol),
-    //         "Dół" => (0, 0, 0, grDol),
-
-    //         _ => (grLewo, grPrawo, grGora, grDol)
-    //     };
-    // }
 
     private async Task DrawSingleContour(Canvas2DContext context, List<XPoint> outerPoints)
     {
@@ -11096,7 +11532,12 @@
 
     private async Task GoBack()
     {
+        // 2. ⭐ ZDEJMIJ KLASĘ z body — bez tego kursor zostaje "szklany"
+        await JS.InvokeVoidAsync("document.body.classList.remove", "cursor-glass");
+
+        // 3. Resetuj kursory JS (czyści ewentualne SetCustomCursor z poprzedniego modelu)
         await JS.InvokeVoidAsync("ResetCursorGlobal");
+        await Task.Yield();
         await JS.InvokeVoidAsync("history.back");
     }
 
@@ -11104,7 +11545,12 @@
     {
         _logger.LogDebug("GoCAD START");
 
+        // 2. ⭐ ZDEJMIJ KLASĘ z body — bez tego kursor zostaje "szklany"
+        await JS.InvokeVoidAsync("document.body.classList.remove", "cursor-glass");
+
+        // 3. Resetuj kursory JS (czyści ewentualne SetCustomCursor z poprzedniego modelu)
         await JS.InvokeVoidAsync("ResetCursorGlobal");
+        await Task.Yield();
 
         // _logger.LogDebug("JS done");
 

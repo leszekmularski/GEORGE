@@ -102,8 +102,7 @@ namespace GEORGE.Server.Controllers
             if (dto == null) return BadRequest();
 
             var entity = await _context.PakietySzybowe
-                .Include(p => p.Warstwy)
-                .FirstOrDefaultAsync(p => p.Id == id);
+                .FirstOrDefaultAsync(p => p.Id == id);   // BEZ Include
 
             if (entity == null) return NotFound();
 
@@ -115,35 +114,55 @@ namespace GEORGE.Server.Controllers
             entity.g = dto.g;
             entity.Rw = dto.Rw;
             entity.CenaZaM2 = dto.CenaZaM2;
-            entity.SystemOkienId = dto.SystemOkienId;      // ✅ FIX 3
+            entity.SystemOkienId = dto.SystemOkienId;
             entity.DataModyfikacji = DateTime.UtcNow;
 
-            // Podmień warstwy
-            _context.WarstwySzyby.RemoveRange(entity.Warstwy);
-            entity.Warstwy.Clear();
-
-            int order = 0;
-            foreach (var w in dto.Warstwy ?? new())
+            try
             {
-                entity.Warstwy.Add(new WarstwaSzyby
+                // 1) Usuń WSZYSTKIE stare warstwy bezpośrednio w bazie (bez trackingu)
+                await _context.WarstwySzyby
+                    .Where(w => w.PakietSzybowyId == id)
+                    .ExecuteDeleteAsync();
+
+                // 2) Dodaj nowe warstwy
+                int order = 0;
+                foreach (var w in dto.Warstwy ?? new())
                 {
-                    Id = Guid.NewGuid(),
-                    PakietSzybowyId = id,
-                    Kolejnosc = order++,
-                    Typ = w.Typ,
-                    Grubosc = w.Grubosc,
-                    RodzajSzyby = w.RodzajSzyby,
-                    Powloka = w.Powloka,
-                    Kolor = w.Kolor,
-                    RodzajRamki = w.RodzajRamki,
-                    Gaz = w.Gaz,
-                    Producent = w.Producent,
-                    Uwagi = w.Uwagi,
-                });
+                    _context.WarstwySzyby.Add(new WarstwaSzyby
+                    {
+                        Id = Guid.NewGuid(),
+                        PakietSzybowyId = id,
+                        Kolejnosc = order++,
+                        Typ = w.Typ,
+                        Grubosc = w.Grubosc,
+                        RodzajSzyby = w.RodzajSzyby,
+                        Powloka = w.Powloka,
+                        Kolor = w.Kolor,
+                        RodzajRamki = w.RodzajRamki,
+                        Gaz = w.Gaz,
+                        Producent = w.Producent,
+                        Uwagi = w.Uwagi,
+                    });
+                }
+
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException ex)
+            {
+                return StatusCode(409, $"Konflikt współbieżności: {ex.Message}");
+            }
+            catch (DbUpdateException ex)
+            {
+                return StatusCode(500, ex.InnerException?.Message ?? ex.Message);
             }
 
-            await _context.SaveChangesAsync();
-            return Ok(entity);
+            // Zwróć świeżo wczytany stan (żeby klient dostał Wyliczane pola: GruboscCalkowita, Etykieta itd.)
+            var result = await _context.PakietySzybowe
+                .Include(p => p.Warstwy.OrderBy(w => w.Kolejnosc))
+                .AsNoTracking()
+                .FirstAsync(p => p.Id == id);
+
+            return Ok(result);
         }
 
         // DELETE api/pakiety-szybowe/{id}

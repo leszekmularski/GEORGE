@@ -11,7 +11,7 @@ namespace GEORGE.Shared.Models
         Refleksyjne, Barwione, Dźwiękochłonne, Antysloneczne, Inne
     }
 
-    public enum RodzajRamki { Aluminiowa, Stalowa, WarmEdge, TGI, Inna }
+    public enum RodzajRamki { Aluminiowa, Stalowa, WarmEdge, TGI, Ultimate, Advance, Inna }
 
     public enum GazWRamce { Powietrze, Argon, Krypton, Ksenon }
 
@@ -77,18 +77,14 @@ namespace GEORGE.Shared.Models
     {
         [Key]
         public Guid Id { get; set; } = Guid.NewGuid();
-
         public Guid PakietSzybowyId { get; set; }
-
         public int Kolejnosc { get; set; }
 
         public TypWarstwy Typ { get; set; } = TypWarstwy.Szyba;
         public double Grubosc { get; set; } = 4.0;
-
         public RodzajSzyby RodzajSzyby { get; set; } = RodzajSzyby.Float;
         [MaxLength(100)] public string? Powloka { get; set; }
         [MaxLength(50)] public string? Kolor { get; set; }
-
         public RodzajRamki RodzajRamki { get; set; } = RodzajRamki.Aluminiowa;
         public GazWRamce Gaz { get; set; } = GazWRamce.Argon;
 
