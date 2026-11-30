@@ -1965,7 +1965,7 @@
     private double _offsetX = 0;
     private double _offsetY = 0;
 
-    private string woodPatternName = "sosna.jpg"; // Nazwa pliku do wzoru drewna meranti.jpg wood.jpg
+    //private string woodPatternName = "sosna.jpg"; // Nazwa pliku do wzoru drewna meranti.jpg wood.jpg
 
     private bool hasCanvasError = false; // Nowa flaga do śledzenia błędów
 
@@ -3151,6 +3151,7 @@
     private async Task PokazModal()
     {
         await JS.InvokeVoidAsync("ResetCursorGlobal");
+        await JS.InvokeVoidAsync("document.body.classList.remove", "cursor-glass");
 
         classShowTWZ = "show";
         displayTWZ = "block";
@@ -3205,6 +3206,7 @@
     private async Task OtworzPrzeglad()
     {
         await JS.InvokeVoidAsync("ResetCursorGlobal");
+        await JS.InvokeVoidAsync("document.body.classList.remove", "cursor-glass");
 
         StateContainer.States = _generatorStates
             .ToDictionary(
@@ -4931,7 +4933,7 @@
         }
         else
         {
-            _szybyNaRegion.Add(region.Id, WybranyPakietSzybowy);
+            _szybyNaRegion[region.Id] = WybranyPakietSzybowy;
             //await _message.Success($"✅ {WybranyPakietSzybowy!.Nazwa} → region {region.Id}", 1);
         }
 
@@ -10506,7 +10508,7 @@
             // =========================================================
 
             var baseUrl = Navigation.BaseUri;
-            var imageUrl = $"{baseUrl}api/images/{woodPatternName}";
+            var imageUrl = $"{baseUrl}api/images/{constWlasciwosciOkna.KolorWewnetrzny}";
 
             // =========================================================
             // 4. ZAPISANIE STANU CANVAS
@@ -10773,14 +10775,15 @@
             await _context.LineToAsync(punkty[i].X, punkty[i].Y);
         await _context.ClosePathAsync();
 
-        await _context.SetFillStyleAsync("rgba(13, 110, 253, 0.18)");
+        // ⭐ Kolor z pakietu zamiast sztywnego niebieskiego
+        await _context.SetFillStyleAsync(pakiet.KolorRgba);
         await _context.FillAsync();
 
-        await _context.SetStrokeStyleAsync("#0d6efd");
+        await _context.SetStrokeStyleAsync(pakiet.KolorCiemniejszyHex);
         await _context.SetLineWidthAsync(gruboscLinii);
         await _context.StrokeAsync();
 
-        // ⬇️ Wyśrodkowana etykieta
+        // Wyśrodkowana etykieta
         double minX = punkty.Min(p => p.X);
         double minY = punkty.Min(p => p.Y);
         double maxX = punkty.Max(p => p.X);
@@ -10816,10 +10819,11 @@
 
             await _context.ClosePathAsync();
 
-            await _context.SetFillStyleAsync("rgba(13, 110, 253, 0.18)");
+            // ⭐ Kolor z pakietu
+            await _context.SetFillStyleAsync(pakiet.KolorRgba);
             await _context.FillAsync();
 
-            await _context.SetStrokeStyleAsync("#0d6efd");
+            await _context.SetStrokeStyleAsync(pakiet.KolorCiemniejszyHex);
             await _context.SetLineWidthAsync(gruboscLinii);
             await _context.StrokeAsync();
 

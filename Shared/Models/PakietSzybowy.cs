@@ -42,6 +42,64 @@ namespace GEORGE.Shared.Models
 
         public List<WarstwaSzyby> Warstwy { get; set; } = new();
 
+        // ── Kolor szyby (wizualizacja na canvasie) ──
+        [MaxLength(7)]
+        public string KolorHex { get; set; } = "#0d6efd";
+
+        public double KolorAlpha { get; set; } = 0.18;
+
+        [NotMapped]
+        public string KolorRgba
+        {
+            get
+            {
+                var (r, g, b) = ParseHex(KolorHex);
+                var a = Math.Clamp(KolorAlpha, 0, 1)
+                            .ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+                return $"rgba({r}, {g}, {b}, {a})";
+            }
+        }
+
+        [NotMapped]
+        public string KolorCiemniejszyHex
+        {
+            get
+            {
+                var (r, g, b) = ParseHex(KolorHex);
+                // przyciemnij ~35% — do obrysu chipu / tekstu
+                r = (int)(r * 0.65);
+                g = (int)(g * 0.65);
+                b = (int)(b * 0.65);
+                return $"#{r:X2}{g:X2}{b:X2}";
+            }
+        }
+
+        private static (int R, int G, int B) ParseHex(string? hex)
+        {
+            // Wspiera #RGB i #RRGGBB; fallback #0d6efd
+            if (string.IsNullOrWhiteSpace(hex)) return (13, 110, 253);
+            hex = hex.TrimStart('#');
+            try
+            {
+                if (hex.Length == 3)
+                {
+                    int r = Convert.ToInt32($"{hex[0]}{hex[0]}", 16);
+                    int g = Convert.ToInt32($"{hex[1]}{hex[1]}", 16);
+                    int b = Convert.ToInt32($"{hex[2]}{hex[2]}", 16);
+                    return (r, g, b);
+                }
+                if (hex.Length == 6)
+                {
+                    int r = Convert.ToInt32(hex.Substring(0, 2), 16);
+                    int g = Convert.ToInt32(hex.Substring(2, 2), 16);
+                    int b = Convert.ToInt32(hex.Substring(4, 2), 16);
+                    return (r, g, b);
+                }
+            }
+            catch { /* fallback */ }
+            return (13, 110, 253);
+        }
+
         [NotMapped]
         public double GruboscCalkowita => Warstwy?.Sum(w => w.Grubosc) ?? 0;
 

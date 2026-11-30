@@ -108,6 +108,9 @@
         font-size: 12px;
         color: #243b53;
         margin-bottom: 2px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
     }
 
     .bp-list-info {
@@ -125,6 +128,14 @@
 
     .bp-list-inactive {
         opacity: .5;
+    }
+
+    .bp-color-dot {
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        border-radius: 2px;
+        flex-shrink: 0;
     }
 
     /* Editor */
@@ -215,6 +226,65 @@
         gap: 12px;
     }
 
+    /* Color picker row */
+    .bp-color-row {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        flex-wrap: wrap;
+    }
+
+    .bp-color-input {
+        width: 56px !important;
+        height: 36px !important;
+        padding: 2px !important;
+        cursor: pointer;
+    }
+
+    .bp-color-hex {
+        width: 100px !important;
+        font-family: Consolas, monospace !important;
+        text-transform: lowercase;
+    }
+
+    .bp-alpha-range {
+        width: 140px;
+    }
+
+    .bp-alpha-value {
+        font-family: Consolas, monospace;
+        color: #0b63ce;
+        min-width: 42px;
+        text-align: right;
+        font-weight: 600;
+    }
+
+    .bp-color-preview {
+        margin-top: 6px;
+        height: 28px;
+        border: 1px solid #c3d6e8;
+        border-radius: 4px;
+        overflow: hidden;
+        position: relative;
+        background: repeating-conic-gradient(#e7f0f8 0% 25%, #d4dae0 0% 50%) 50% / 12px 12px;
+    }
+
+    .bp-color-preview-fill {
+        position: absolute;
+        inset: 0;
+    }
+
+    .bp-color-preview-label {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 10px;
+        font-weight: 700;
+        font-family: Consolas, monospace;
+    }
+
     /* Preview */
     .bp-preview {
         display: flex;
@@ -240,11 +310,6 @@
         min-width: 2px;
         box-sizing: border-box;
     }
-
-        .bp-preview-layer.layer-glass {
-            background: linear-gradient(180deg, #e8f4fc 0%, #9ec5e0 50%, #c9e2f0 100%);
-            border-right: 1px solid #5a8aad;
-        }
 
         .bp-preview-layer.layer-spacer {
             background: repeating-linear-gradient(45deg, #b0b8c0, #b0b8c0 3px, #d4dae0 3px, #d4dae0 6px);
@@ -393,8 +458,8 @@
     <div class="bp-header">
         <button class="btn btn-sm btn-outline-secondary"
                 @onclick='() => Nav.NavigateTo(string.IsNullOrEmpty(SelectedSystemId)
-                                                                            ? "/Modele-okienne"
-                                                                            : $"/Modele-okienne/{SelectedSystemId}")'>
+                                                                                            ? "/Modele-okienne"
+                                                                                            : $"/Modele-okienne/{SelectedSystemId}")'>
             ← Wstecz
         </button>
         <h3 class="bp-title">Budowa pakietów szybowych</h3>
@@ -416,7 +481,12 @@
                 {
                     <div class="bp-list-item @(p.Id == Edytowany?.Id ? "active" : "") @(!p.Aktywny ? "bp-list-inactive" : "")"
                          @onclick="() => WybierzDoEdycji(p)">
-                        <div class="bp-list-nazwa">@p.Nazwa</div>
+                        <div class="bp-list-nazwa">
+                            <span class="bp-color-dot"
+                                  style="background:@p.KolorRgba; border:1px solid @p.KolorCiemniejszyHex;"
+                                  title="Kolor: @p.KolorHex"></span>
+                            @p.Nazwa
+                        </div>
                         <div class="bp-list-info">
                             <span class="bp-list-etykieta">@p.Etykieta</span>
                             <span>@p.GruboscCalkowita.ToString("0.#") mm</span>
@@ -472,6 +542,62 @@
                     </div>
 
                     <div class="bp-section">
+                        <h4 class="bp-section-title">Kolor szyby (wizualizacja na canvasie)</h4>
+                        <div class="bp-color-row">
+                            <input type="color" class="bp-color-input"
+                                   value="@Edytowany.KolorHex"
+                                   @onchange="OnKolorPicked" />
+
+                            <input type="text" class="bp-color-hex"
+                                   @bind="Edytowany.KolorHex"
+                                   @bind:event="oninput"
+                                   maxlength="7"
+                                   placeholder="#0d6efd" />
+
+                            <div style="flex:1;"></div>
+
+                            <label style="margin:0; font-size:11px; color:#55708a; font-weight:600;">
+                                Krycie:
+                            </label>
+
+                            <input type="range"
+                                   class="bp-alpha-range"
+                                   min="0.05"
+                                   max="0.60"
+                                   step="0.01"
+                                   value="@Edytowany.KolorAlpha.ToString(System.Globalization.CultureInfo.InvariantCulture)"
+                                   @oninput="ZmienKrycie" />
+
+                            <span class="bp-alpha-value">
+                                @Edytowany.KolorAlpha.ToString(
+                                "0.00",
+                                                        System.Globalization.CultureInfo.InvariantCulture)
+                        </span>
+                    </div>
+
+                    @* Pasek podglądu *@
+                    <div class="bp-color-preview">
+                        <div class="bp-color-preview-fill" style="background:@Edytowany.KolorRgba;"></div>
+                        <div class="bp-color-preview-label" style="color:@Edytowany.KolorCiemniejszyHex;">
+                            @Edytowany.KolorHex — @Edytowany.KolorRgba
+                        </div>
+                    </div>
+
+                    <div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">
+                        @foreach (var preset in KolorPresety)
+                            {
+                                <button class="btn btn-sm"
+                                        style="width:28px; height:28px; padding:0; border-radius:4px;
+                                                               border:2px solid @(Edytowany.KolorHex == preset.Hex ? "#243b53" : "transparent");
+                                                               background:@preset.Rgba;"
+                                        title="@preset.Nazwa"
+                                        @onclick="() => ZastosujPreset(preset)">
+                                </button>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="bp-section">
                         <h4 class="bp-section-title">Budowa pakietu (od zewnątrz do wewnątrz)</h4>
 
                         <div class="bp-preview-labels">
@@ -483,8 +609,13 @@
                             {
                                 var widthPct = GetWidthPct(w);
                                 var widthCss = widthPct.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
-                                <div class="bp-preview-layer @(w.Typ == TypWarstwy.Szyba ? "layer-glass" : "layer-spacer")"
-                                     style="width:@(widthCss)%;"
+
+                                var layerStyle = w.Typ == TypWarstwy.Szyba
+                                ? $"width:{widthCss}%; background:linear-gradient(180deg, {Edytowany.KolorHex}44 0%, {Edytowany.KolorHex}bb 50%, {Edytowany.KolorHex}66 100%); border-right:1px solid {Edytowany.KolorCiemniejszyHex};"
+                                : $"width:{widthCss}%;";
+
+                                <div class="bp-preview-layer @(w.Typ == TypWarstwy.Szyba ? "" : "layer-spacer")"
+                                     style="@layerStyle"
                                      title="@GetLayerTitle(w)">
                                     @if (widthPct > 5)
                                     {
@@ -633,6 +764,21 @@
     private string _importJson = "";
     private bool _pokazImport = false;
 
+    // ⭐ Presety kolorów
+    private record KolorPreset(string Nazwa, string Hex, string Rgba);
+
+    private static readonly KolorPreset[] KolorPresety = new[]
+    {
+        new KolorPreset("Domyślny niebieski", "#0d6efd", "rgba(13,110,253,0.18)"),
+        new KolorPreset("Zielony (niskoemisyjna)", "#10b981", "rgba(16,185,129,0.20)"),
+        new KolorPreset("Fioletowy (trzyszybowa)", "#8b5cf6", "rgba(139,92,246,0.22)"),
+        new KolorPreset("Pomarańczowy (dźwiękochłonna)", "#f59e0b", "rgba(245,158,11,0.22)"),
+        new KolorPreset("Czerwony (przeciwpożarowa)", "#ef4444", "rgba(239,68,68,0.20)"),
+        new KolorPreset("Turkusowy (refleksyjna)", "#06b6d4", "rgba(6,182,212,0.20)"),
+        new KolorPreset("Różowy (barwiona)", "#ec4899", "rgba(236,72,153,0.20)"),
+        new KolorPreset("Szary (laminowana)", "#64748b", "rgba(100,116,139,0.22)")
+    };
+
     private IEnumerable<PakietSzybowy> FiltrowanePakiety =>
         string.IsNullOrWhiteSpace(Filtr)
             ? _pakiety
@@ -676,7 +822,9 @@
             g = 0.60,
             Rw = 32,
             CenaZaM2 = 150,
-            SystemOkienId = Guid.Parse(SelectedSystemId ?? Guid.Empty.ToString()),
+            KolorHex = "#0d6efd",       // ⭐ NOWE
+            KolorAlpha = 0.18,          // ⭐ NOWE
+            SystemOkienId = Guid.TryParse(SelectedSystemId, out var sysId) ? sysId : (Guid?)null,
             Warstwy = new()
             {
                 new() { Typ = TypWarstwy.Szyba, Grubosc = 4, RodzajSzyby = RodzajSzyby.Float, Kolejnosc = 0 },
@@ -685,6 +833,35 @@
             }
         };
         _zapamietanyId = Edytowany.Id;
+    }
+
+    // ⭐ Color picker → normalizacja hex
+    private void OnKolorPicked(ChangeEventArgs e)
+    {
+        if (Edytowany == null) return;
+        var val = e.Value?.ToString();
+        if (!string.IsNullOrWhiteSpace(val))
+            Edytowany.KolorHex = val.ToLowerInvariant();
+    }
+
+    // ⭐ Kliknięcie presetu
+    private void ZastosujPreset(KolorPreset preset)
+    {
+        if (Edytowany == null) return;
+
+        Edytowany.KolorHex = preset.Hex;
+
+        // Wyciągnij alpha z Rgba (ostatnia liczba)
+        var parts = preset.Rgba.Split(',');
+        if (parts.Length == 4)
+        {
+            var alphaStr = parts[3].Trim().TrimEnd(')');
+            if (double.TryParse(alphaStr, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var alpha))
+            {
+                Edytowany.KolorAlpha = alpha;
+            }
+        }
     }
 
     private void DodajSzybe()
@@ -733,9 +910,15 @@
             return;
         }
 
+        // ⭐ Walidacja koloru
+        if (string.IsNullOrWhiteSpace(Edytowany.KolorHex) || !IsValidHex(Edytowany.KolorHex))
+        {
+            await Message.Warning("Kolor szyby musi być w formacie #RRGGBB.", 2);
+            return;
+        }
+
         try
         {
-            // Ustaw Kolejnosc zgodnie z kolejnością listy
             for (int i = 0; i < Edytowany.Warstwy.Count; i++)
                 Edytowany.Warstwy[i].Kolejnosc = i;
 
@@ -747,6 +930,14 @@
         {
             await Message.Error($"Błąd zapisu: {ex.Message}", 3);
         }
+    }
+
+    private static bool IsValidHex(string hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return false;
+        hex = hex.TrimStart('#');
+        if (hex.Length != 6) return false;
+        return hex.All(c => "0123456789abcdefABCDEF".Contains(c));
     }
 
     private void Anuluj()
@@ -862,5 +1053,21 @@
             return $"Szyba {w.Grubosc} mm – {w.RodzajSzyby}{extra}";
         }
         return $"Ramka {w.Grubosc} mm – {w.RodzajRamki}, {w.Gaz}";
+    }
+
+    private void ZmienKrycie(ChangeEventArgs e)
+    {
+        if (Edytowany == null)
+            return;
+
+        if (double.TryParse(
+            e.Value?.ToString(),
+            System.Globalization.NumberStyles.Any,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out double wartosc))
+        {
+            Edytowany.KolorAlpha = wartosc;
+            StateHasChanged();
+        }
     }
 }

@@ -11,8 +11,8 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         public List<XPoint>? WierzcholkiInner { get; set; }
         public List<ContourSegment> Kontur { get; set; }
         public List<ContourSegment> KonturInner { get; set; }
-        public List<ContourSegment>? KonturSzyby { get; set; } 
-        public List<ContourSegment>? KonturOkucia { get; set; } 
+        public List<ContourSegment>? KonturSzyby { get; set; }
+        public List<ContourSegment>? KonturOkucia { get; set; }
         public MVCKonfModele? MVCKonfModelu { get; set; }
         public KonfModele? WybranyModel { get; set; }
         public List<DaneKwadratu>? ListaKwadratow { get; set; }
@@ -24,9 +24,9 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         // POPRAWIONE: Dodaj inicjalizację
         public List<EditableProperty> EditableProperties { get; set; } = new();
 
-        public string KolorZewnetrzny { get; set; }
-        public string KolorWewnetrzny { get; set; }
-        public string KolorSzyby { get; set; }
+        public string KolorZewnetrzny { get; set; } = "sosna.jpg";
+        public string KolorWewnetrzny { get; set; } = "sosna.jpg";
+        public string KolorUszczelkiSzyby { get; set; }
         public string TypSzyby { get; set; }
         public float GruboscPakietu { get; set; }
         public float WspolczynnikPrzepuszczalnosciCieplaSzyby { get; set; }
@@ -36,9 +36,9 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         public string TypOslonPrzeciwsłonecznych { get; set; }
         public string TypMontazu { get; set; }
 
-        public const string DomyslnyKolorZewnetrzny = "Bialy";
-        public const string DomyslnyKolorWewnetrzny = "Bialy";
-        public const string DomyslnyKolorSzyby = "Przezroczysta";
+        public const string DomyslnyKolorZewnetrzny = "RAL9016.jpg";
+        public const string DomyslnyKolorWewnetrzny = "RAL9016.jpg";
+        public const string DomyslnyKolorUszczelkiSzyby = "Przezroczysta";
         public const string DomyslnyTypSzyby = "Standardowa";
         public const string DomyslnyTypKlamki = "Standardowa";
         public const string DomyslnyTypUszczelek = "Standardowe";
@@ -64,7 +64,7 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
             EditableProperties = new List<EditableProperty>();
             KolorZewnetrzny = DomyslnyKolorZewnetrzny;
             KolorWewnetrzny = DomyslnyKolorWewnetrzny;
-            KolorSzyby = DomyslnyKolorSzyby;
+            KolorUszczelkiSzyby = DomyslnyKolorUszczelkiSzyby;
             TypSzyby = DomyslnyTypSzyby;
             GruboscPakietu = 0;
             WspolczynnikPrzepuszczalnosciCieplaSzyby = 0;

@@ -49,11 +49,27 @@
             box-shadow: 0 0 0 1px rgba(13,110,253,.25);
         }
 
+    .ws-item-header {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-bottom: 2px;
+    }
+
+    .ws-color-dot {
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        border-radius: 3px;
+        flex-shrink: 0;
+    }
+
     .ws-item-nazwa {
         color: #243b53;
         font-weight: 600;
         font-size: 11px;
-        margin-bottom: 2px;
+        flex: 1;
+        min-width: 0;
     }
 
     .ws-item-etykieta {
@@ -97,11 +113,6 @@
         box-sizing: border-box;
     }
 
-        .ws-preview-layer.layer-glass {
-            background: linear-gradient(180deg, #e8f4fc 0%, #9ec5e0 50%, #c9e2f0 100%);
-            border-right: 1px solid #5a8aad;
-        }
-
         .ws-preview-layer.layer-spacer {
             background: repeating-linear-gradient(45deg, #b0b8c0, #b0b8c0 3px, #d4dae0 3px, #d4dae0 6px);
             border-right: 1px solid #6a7580;
@@ -123,6 +134,9 @@
             margin: 0 0 4px;
             color: #243b53;
             font-size: 12px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
         }
 
     .ws-opis {
@@ -144,6 +158,42 @@
             color: #0b63ce;
         }
 
+    /* Pasek koloru w szczegółach */
+    .ws-kolor-pasek {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin: 6px 0;
+        padding: 4px 6px;
+        background: #ffffff;
+        border: 1px solid #c3d6e8;
+        border-radius: 3px;
+        font-size: 10px;
+        color: #55708a;
+    }
+
+    .ws-kolor-swatch {
+        display: inline-block;
+        width: 20px;
+        height: 20px;
+        border-radius: 3px;
+        flex-shrink: 0;
+        background: repeating-conic-gradient(#e7f0f8 0% 25%, #d4dae0 0% 50%) 50% / 8px 8px;
+        position: relative;
+        overflow: hidden;
+    }
+
+    .ws-kolor-swatch-fill {
+        position: absolute;
+        inset: 0;
+    }
+
+    .ws-kolor-hex {
+        font-family: Consolas, monospace;
+        font-weight: 600;
+        color: #0b63ce;
+    }
+
     .ws-empty {
         padding: 12px 4px;
         text-align: center;
@@ -163,9 +213,7 @@
     {
         <div class="ws-empty">
             <p>🪟 Brak dostępnych pakietów szybowych.</p>
-            <p style="font-size:10px;">
-                Dodaj pakiety w <a href="@BudowaUrl">edytorze</a>.
-            </p>
+            <p style="font-size:10px;">Dodaj pakiety w <a href="@BudowaUrl">edytorze</a>.</p>
         </div>
     }
     else
@@ -173,7 +221,7 @@
         <div class="ws-header">
             <span>Pakiety szybowe (@Pakiety.Count)</span>
             <button class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:10px;"
-                    @onclick="OdswiezAsync" title="Odśwież">
+                    @onclick="OdswiezAsync" title="Odśwież z serwera">
                 ↻
             </button>
         </div>
@@ -183,7 +231,12 @@
             {
                 <div class="ws-item @(pakiet.Id == Selected?.Id ? "selected" : "")"
                      @onclick="() => Wybierz(pakiet)">
-                    <div class="ws-item-nazwa">@pakiet.Nazwa</div>
+                    <div class="ws-item-header">
+                        <span class="ws-color-dot"
+                              style="background:@pakiet.KolorRgba; border:1px solid @pakiet.KolorCiemniejszyHex;"
+                              title="Kolor: @pakiet.KolorHex (@pakiet.KolorAlpha.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture))"></span>
+                        <div class="ws-item-nazwa">@pakiet.Nazwa</div>
+                    </div>
                     <div class="ws-item-etykieta">@pakiet.Etykieta mm</div>
                     <div class="ws-item-params">
                         <span title="Ug">U=@pakiet.Ug.ToString("0.00")</span>
@@ -197,14 +250,25 @@
         @if (Selected != null)
         {
             <div class="ws-szczegoly">
-                <h6>@Selected.Nazwa</h6>
+                <h6>
+                    <span class="ws-color-dot"
+                          style="background:@Selected.KolorRgba; border:1px solid @Selected.KolorCiemniejszyHex;"></span>
+                    @Selected.Nazwa
+                </h6>
+
                 <div class="ws-preview">
                     @foreach (var w in Selected.Warstwy.OrderBy(x => x.Kolejnosc))
                     {
                         var widthPct = GetWidthPct(w);
                         var widthCss = widthPct.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
-                        <div class="ws-preview-layer @(w.Typ == TypWarstwy.Szyba ? "layer-glass" : "layer-spacer")"
-                             style="width:@(widthCss)%;"
+
+                        // ⭐ Warstwy szkła w kolorze pakietu, ramki szare
+                        var layerStyle = w.Typ == TypWarstwy.Szyba
+                        ? $"width:{widthCss}%; background:linear-gradient(180deg, {Selected.KolorHex}55 0%, {Selected.KolorHex}cc 50%, {Selected.KolorHex}77 100%); border-right:1px solid {Selected.KolorCiemniejszyHex};"
+                        : $"width:{widthCss}%;";
+
+                        <div class="ws-preview-layer @(w.Typ == TypWarstwy.Szyba ? "" : "layer-spacer")"
+                             style="@layerStyle"
                              title="@GetLayerTitle(w)">
                             @if (widthPct > 6)
                             {
@@ -213,10 +277,23 @@
                         </div>
                     }
                 </div>
+
+                @* Pasek koloru *@
+                <div class="ws-kolor-pasek">
+                    <span class="ws-kolor-swatch">
+                        <span class="ws-kolor-swatch-fill" style="background:@Selected.KolorRgba;"></span>
+                    </span>
+                    <span>Kolor szyby:</span>
+                    <span class="ws-kolor-hex">@Selected.KolorHex</span>
+                    <span style="color:#9ab;">·</span>
+                    <span>krycie @Selected.KolorAlpha.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)</span>
+                </div>
+
                 @if (!string.IsNullOrEmpty(Selected.Opis))
                 {
                     <p class="ws-opis">@Selected.Opis</p>
                 }
+
                 <div class="ws-stats">
                     <div><b>Grubość:</b> @Selected.GruboscCalkowita.ToString("0.#") mm</div>
                     <div><b>Ug:</b> @Selected.Ug.ToString("0.00")</div>
@@ -227,22 +304,13 @@
                 </div>
             </div>
         }
-
-        <div class="ws-empty">
-            <p style="font-size:10px;">
-                Dodaj pakiety w <a href="@BudowaUrl">edytorze</a>.
-            </p>
-        </div>
     }
 </div>
 
 @code {
     [Parameter] public Guid? SelectedId { get; set; }
     [Parameter] public string? SelectedSystemId { get; set; }
-
-    // ✅ NOWE — para dla @bind-SelectedSystemId (bez tego Blazor rzuca wyjątkiem)
     [Parameter] public EventCallback<string?> SelectedSystemIdChanged { get; set; }
-
     [Parameter] public EventCallback<Guid?> SelectedIdChanged { get; set; }
     [Parameter] public EventCallback<PakietSzybowy?> OnSelected { get; set; }
 
@@ -257,8 +325,6 @@
     protected override async Task OnInitializedAsync()
     {
         PakietService.OnChange += HandleChange;
-
-        // ✅ Czekamy na dane z serwera, zanim pokażemy listę
         await PakietService.EnsureLoadedAsync();
         Odswiez();
     }
@@ -281,12 +347,18 @@
 
     private void Odswiez()
     {
-        // ✅ Bezpieczne parsowanie — Guid.TryParse zamiast Guid.Parse
         var systemId = Guid.Empty;
         if (!string.IsNullOrEmpty(SelectedSystemId))
             Guid.TryParse(SelectedSystemId, out systemId);
 
         Pakiety = PakietService.GetAktywneTylkoSystemowe(systemId);
+
+        // Odśwież wybrany pakiet (bo mógł się zmienić po edycji w drugiej karcie)
+        if (Selected != null)
+        {
+            var refreshed = Pakiety.FirstOrDefault(p => p.Id == Selected.Id);
+            Selected = refreshed;
+        }
     }
 
     private async Task OdswiezAsync()

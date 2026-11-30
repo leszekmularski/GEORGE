@@ -1,5 +1,6 @@
 ﻿@using GEORGE.Client.Pages.Models
 @using GEORGE.Shared.ViewModels
+@inject HttpClient Http;
 @inject GEORGE.Client.Pages.KonfiguratorOkien.ShapeTransferService ShapeService
 
 @if (Model == null)
@@ -531,19 +532,50 @@ else
             @* ZAKŁADKA 3: KOLORYSTYKA                                     *@
             @* ═══════════════════════════════════════════════════════════ *@
             <AntDesign.TabPane Key="3" Tab="Kolorystyka">
+
                 <div class="mb-2">
                     <label>Kolor zewnętrzny</label>
-                    <AntDesign.Input @bind-Value="Model.KolorZewnetrzny" Style="width: 100%;" />
+
+                    <select class="form-select"
+                            @bind="Model.KolorZewnetrzny">
+                        <option value="">-- Wybierz kolor --</option>
+
+                        @foreach (var tekstura in ListaTekstur)
+                        {
+                            <option value="@tekstura">@Path.GetFileNameWithoutExtension(tekstura)</option>
+                        }
+                    </select>
+
+                    @if (!string.IsNullOrEmpty(Model.KolorZewnetrzny))
+                    {
+                        <img src="@($"/tekstury/{Model.KolorZewnetrzny}")"
+                             style="width:100px; height:100px; object-fit:cover; margin-top:5px;" />
+                    }
                 </div>
 
                 <div class="mb-2">
                     <label>Kolor wewnętrzny</label>
-                    <AntDesign.Input @bind-Value="Model.KolorWewnetrzny" Style="width: 100%;" />
+
+                    <select class="form-select"
+                            @bind="Model.KolorWewnetrzny">
+                        <option value="">-- Wybierz kolor --</option>
+
+                        @foreach (var tekstura in ListaTekstur)
+                        {
+                            <option value="@tekstura">@Path.GetFileNameWithoutExtension(tekstura)</option>
+                        }
+                    </select>
+
+                    @if (!string.IsNullOrEmpty(Model.KolorWewnetrzny))
+                    {
+                        <img src="@($"/tekstury/{Model.KolorWewnetrzny}")"
+                             style="width:100px; height:100px; object-fit:cover; margin-top:5px;" />
+                    }
                 </div>
 
                 <div class="mb-2">
-                    <label>Kolor szyby</label>
-                    <AntDesign.Input @bind-Value="Model.KolorSzyby" Style="width: 100%;" />
+                    <label>Kolor uszczelki szyby lub silikonu</label>
+                    <AntDesign.Input @bind-Value="Model.KolorUszczelkiSzyby" Style="width: 100%;" />
                 </div>
             </AntDesign.TabPane>
 
@@ -682,6 +714,15 @@ else
     private bool _calculatorVisible = false;
     private string _calculatorExpression = "";
     private int _currentEditingIndex = -1;
+
+    private List<string> ListaTekstur = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        ListaTekstur = await Http.GetFromJsonAsync<List<string>>(
+            "api/tekstury"
+        ) ?? new List<string>();
+    }
 
     private void ShowCalculator(int index)
     {

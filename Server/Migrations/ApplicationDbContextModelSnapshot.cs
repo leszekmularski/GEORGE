@@ -817,6 +817,14 @@ namespace GEORGE.Server.Migrations
                     b.Property<DateTime>("DataUtworzenia")
                         .HasColumnType("datetime2");
 
+                    b.Property<double>("KolorAlpha")
+                        .HasColumnType("float");
+
+                    b.Property<string>("KolorHex")
+                        .IsRequired()
+                        .HasMaxLength(7)
+                        .HasColumnType("nvarchar(7)");
+
                     b.Property<double>("Lt")
                         .HasColumnType("float");
 
