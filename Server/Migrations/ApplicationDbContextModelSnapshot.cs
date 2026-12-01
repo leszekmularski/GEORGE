@@ -739,6 +739,41 @@ namespace GEORGE.Server.Migrations
                     b.ToTable("KonfSystem");
                 });
 
+            modelBuilder.Entity("GEORGE.Shared.Models.KonfiguracjaKoloruOkna", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("DataModyfikacji")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("DataUtworzenia")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("IdSystemu")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("NazwaKoloru")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<Guid>("RowId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("TeksturaPath")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Uwagi")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RowId")
+                        .IsUnique();
+
+                    b.ToTable("KonfiguracjeKolorowOkien");
+                });
+
             modelBuilder.Entity("GEORGE.Shared.Models.LinieProdukcyjne", b =>
                 {
                     b.Property<long>("Id")

@@ -37,7 +37,9 @@ namespace GEORGE.Server
         public DbSet<Schody> Schody => Set<Schody>(); //Wersja shared: 1.0.2.4 Wersja server: 1.1.3.4
         public DbSet<Drzwi> Drzwi => Set<Drzwi>(); //Wersja shared: 1.0.2.4 Wersja server: 1.1.3.5
         public DbSet<PakietSzybowy> PakietySzybowe { get; set; } //Wersja shared: 1.0.3.3 Wersja server: 1.1.4.9
-        public DbSet<WarstwaSzyby> WarstwySzyby { get; set; } //Wersja shared: 1.0.3.3 Wersja server: 1.1.4.9
+        public DbSet<WarstwaSzyby> WarstwySzyby { get; set; } //Wersja shared: 1.0.3.4 Wersja server: 1.1.5.1
+
+        public DbSet<KonfiguracjaKoloruOkna> KonfiguracjeKolorowOkien { get; set; } //Wersja shared: 1.0.3.5 Wersja server: 1.1.5.3
 
         //***********************************************************************************************************************************************************************************************
 
@@ -227,6 +229,10 @@ namespace GEORGE.Server
             modelBuilder.Entity<RodzajeKartInstrukcyjnych>()
              .HasIndex(r => r.NumerRodzajuKart)
              .IsUnique();
+
+            modelBuilder.Entity<KonfiguracjaKoloruOkna>()
+            .HasIndex(k => k.RowId)
+            .IsUnique(); // zakładamy jedną konfigurację na dany RowId
         }
     }
 }

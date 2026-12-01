@@ -1,0 +1,1096 @@
+﻿@page "/budowa-kolorow-okien/{RowId:guid}"
+@using GEORGE.Shared.Models
+@using GEORGE.Client.Services
+@inject KonfiguracjaKoloruOknaService KonfigService
+@inject IJSRuntime JS
+@inject IMessageService Message
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<script>
+    window.rejestrujWklejanieObrazu = (dotNetHelper) => {
+        if (window._pasteHandler) {
+            document.removeEventListener('paste', window._pasteHandler);
+        }
+
+        window._pasteHandler = async (event) => {
+            const items = event.clipboardData?.items;
+            if (!items) return;
+
+            for (const item of items) {
+                if (item.type.indexOf('image') !== -1) {
+                    const blob = item.getAsFile();
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                        const base64 = reader.result.split(',')[1];
+                        dotNetHelper.invokeMethodAsync('OnImagePasted', base64);
+                    };
+                    reader.readAsDataURL(blob);
+                    break;
+                }
+            }
+        };
+
+        document.addEventListener('paste', window._pasteHandler);
+    };
+
+    // ⭐ Funkcja diagnostyczna – pozwala sprawdzić w konsoli, czy skrypt się załadował
+    console.log('[wklejanie.js] rejestrujWklejanieObrazu:', typeof window.rejestrujWklejanieObrazu);
+</script>
+
+<PageTitle>Konfigurator kolorów okien – @(Edytowany?.NazwaKoloru ?? "Nowy")</PageTitle>
+
+<div class="container-fluid py-3">
+
+    <!-- Nagłówek -->
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="mb-0">
+            <i class="bi bi-palette"></i>
+            Konfigurator kolorów okien
+        </h2>
+        <a href="/" class="btn btn-outline-secondary btn-sm">
+            <i class="bi bi-arrow-left"></i> Powrót
+        </a>
+    </div>
+
+    <div class="alert alert-info py-2 small mb-3">
+        <strong>RowId:</strong> <code>@RowId</code>
+        @if (Edytowany is not null)
+        {
+            <span class="ms-3">
+                <strong>IdSystemu:</strong> <code>@Edytowany.IdSystemu</code>
+            </span>
+        }
+    </div>
+
+    @if (_ladowanie)
+    {
+        <div class="text-center py-5">
+            <div class="spinner-border text-primary" role="status"></div>
+            <p class="mt-2 text-muted">Ładowanie konfiguracji…</p>
+        </div>
+    }
+    else if (Edytowany is null)
+    {
+        <div class="alert alert-warning d-flex align-items-center">
+            <span class="me-auto">Nie udało się załadować konfiguracji.</span>
+            <button class="btn btn-sm btn-primary" @onclick="Inicjalizuj">
+                <i class="bi bi-arrow-clockwise"></i> Spróbuj ponownie
+            </button>
+        </div>
+    }
+    else
+    {
+        <!-- ═══════════ EDYTOR AKTUALNEJ KONFIGURACJI ═══════════ -->
+        <div class="row g-3">
+            <!-- LEWA KOLUMNA: dane -->
+            <div class="col-lg-6">
+                <div class="card shadow-sm h-100">
+                    <div class="card-header bg-primary text-white">
+                        <i class="bi bi-info-circle"></i> Dane konfiguracji
+                    </div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <label class="form-label">RowId (identyfikator rekordu)</label>
+                            <input class="form-control" value="@Edytowany.RowId" disabled />
+                            <div class="form-text">Pochodzi z trasy – nie można zmienić.</div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">IdSystemu (GUID systemu okiennego)</label>
+                            <input class="form-control"
+                                   value="@Edytowany.IdSystemu"
+                                   @onchange="ZmienIdSystemu"
+                                   placeholder="np. 3fa85f64-5717-4562-b3fc-2c963f66afa6" />
+                            @if (Edytowany.IdSystemu == Guid.Empty)
+                            {
+                                <div class="text-danger small mt-1">IdSystemu nie może być puste.</div>
+                            }
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Nazwa koloru</label>
+                            <input class="form-control" @bind="Edytowany.NazwaKoloru"
+                                   placeholder="np. Złoty dąb" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label">Uwagi produkcyjne</label>
+                            <textarea class="form-control" rows="3" @bind="Edytowany.Uwagi"
+                                      placeholder="Dodatkowe informacje dla produkcji…"></textarea>
+                        </div>
+
+                        <div class="row text-muted small mt-2">
+                            <div class="col-6">
+                                <strong>Utworzono:</strong><br />
+                                @Edytowany.DataUtworzenia.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                            </div>
+                            <div class="col-6">
+                                <strong>Modyfikacja:</strong><br />
+                                @(Edytowany.DataModyfikacji?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "—")
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- PRAWA KOLUMNA: tekstura -->
+            <div class="col-lg-6">
+                <div class="card shadow-sm h-100">
+                    <div class="card-header bg-success text-white d-flex justify-content-between align-items-center">
+                        <span><i class="bi bi-image"></i> Tekstura koloru</span>
+                        @if (!string.IsNullOrEmpty(Edytowany.TeksturaPath))
+                        {
+                            <span class="badge bg-light text-dark">JPG</span>
+                        }
+                    </div>
+                    <div class="card-body d-flex flex-column">
+                        <div id="paste-area"
+                             class="paste-zone flex-grow-1 d-flex align-items-center justify-content-center"
+                             tabindex="0">
+                            @if (!string.IsNullOrEmpty(Edytowany.TeksturaPath))
+                            {
+                                <div class="text-center">
+                                    <img src="@(Edytowany.TeksturaPath + "?v=" + _wersjaTekstury)"
+                                         alt="Tekstura koloru"
+                                         class="img-fluid rounded shadow-sm"
+                                         style="max-height:320px;" />
+                                    <p class="text-muted small mt-2 mb-0">
+                                        <i class="bi bi-check-circle-fill text-success"></i>
+                                        @Edytowany.TeksturaPath
+                                    </p>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="text-center text-muted">
+                                    <i class="bi bi-clipboard-plus display-4 d-block mb-2"></i>
+                                    <p class="mb-1"><strong>Kliknij tutaj</strong> i wklej obraz</p>
+                                    <p class="small mb-0">Skrót: <kbd>Ctrl</kbd>+<kbd>V</kbd></p>
+                                </div>
+                            }
+                        </div>
+
+                        @if (!string.IsNullOrEmpty(Edytowany.TeksturaPath))
+                        {
+                            <div class="d-flex gap-2 mt-3">
+                                <button class="btn btn-outline-danger btn-sm" @onclick="UsunTeksture">
+                                    <i class="bi bi-trash"></i> Usuń teksturę
+                                </button>
+                                <button class="btn btn-outline-secondary btn-sm" @onclick="KopiujSciezkeAktualnej">
+                                    <i class="bi bi-clipboard"></i> Kopiuj ścieżkę
+                                </button>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- PRZYCISKI AKCJI -->
+        <div class="d-flex flex-wrap gap-2 mt-4">
+            <button class="btn btn-primary" @onclick="Zapisz" disabled="@_zapisywanie">
+                @if (_zapisywanie)
+                {
+                    <span class="spinner-border spinner-border-sm me-1"></span>
+                }
+                else
+                {
+                    <i class="bi bi-check-lg"></i>
+                }
+                Zapisz
+            </button>
+            <button class="btn btn-secondary" @onclick="Anuluj">
+                <i class="bi bi-x-lg"></i> Anuluj zmiany
+            </button>
+            <button class="btn btn-danger" @onclick="Usun">
+                <i class="bi bi-trash"></i> Usuń
+            </button>
+            <button class="btn btn-outline-info" @onclick="PokazImport">
+                <i class="bi bi-upload"></i> Import
+            </button>
+            <button class="btn btn-outline-success" @onclick="Eksportuj">
+                <i class="bi bi-download"></i> Eksportuj
+            </button>
+            <button class="btn btn-outline-warning" @onclick="Resetuj">
+                <i class="bi bi-arrow-counterclockwise"></i> Reset
+            </button>
+        </div>
+
+        <!-- PANEL IMPORTU -->
+        @if (_pokazImport)
+        {
+            <div class="card mt-3 shadow-sm">
+                <div class="card-header">
+                    <i class="bi bi-upload"></i> Import JSON
+                </div>
+                <div class="card-body">
+                    <label class="form-label small">
+                        Wklej JSON z konfiguracjami (zastąpi istniejące rekordy):
+                    </label>
+                    <textarea class="form-control font-monospace" rows="8" @bind="_importJson"
+                              placeholder='[{"rowId":"...","idSystemu":"...","nazwaKoloru":"..."}]'></textarea>
+                    <div class="d-flex gap-2 mt-2">
+                        <button class="btn btn-primary btn-sm" @onclick="WykonajImport">
+                            <i class="bi bi-check-lg"></i> Wykonaj import
+                        </button>
+                        <button class="btn btn-secondary btn-sm" @onclick="() => _pokazImport = false">
+                            Anuluj
+                        </button>
+                    </div>
+                </div>
+            </div>
+        }
+
+        <!-- ═══════════════════════════════════════════════════════════
+             GALERIA WSZYSTKICH TEKSTUR
+             ═══════════════════════════════════════════════════════════ -->
+        <hr class="my-4" />
+
+        <div class="texture-toolbar mb-4">
+            <div class="texture-toolbar-title">
+                <div class="texture-toolbar-icon">
+                    <i class="bi bi-collection"></i>
+                </div>
+                <div>
+                    <h4 class="mb-0">Biblioteka tekstur</h4>
+                    <div class="text-muted small">
+                        Zarządzaj kolorami i teksturami okien
+                    </div>
+                </div>
+                <span class="texture-count">@_items.Count</span>
+            </div>
+
+            <div class="texture-toolbar-actions">
+                <input type="search"
+                       class="form-control texture-search"
+                       placeholder="Szukaj koloru lub konfiguracji..."
+                       @bind="_filtr"
+                       @bind:event="oninput" />
+
+                <button class="btn btn-success btn-new-texture"
+                        @onclick="NowaKonfiguracja">
+                    <i class="bi bi-plus-circle-fill me-2"></i>
+                    Nowa konfiguracja
+                </button>
+            </div>
+        </div>
+
+        @if (FiltrowaneKonfiguracje.Count == 0)
+        {
+            <div class="alert alert-light border text-center py-5">
+                <i class="bi bi-images display-5 d-block mb-3 text-secondary"></i>
+                <h5>Brak tekstur</h5>
+                <p class="text-muted mb-0">
+                    Dodaj pierwszą konfigurację kolorystyczną.
+                </p>
+            </div>
+        }
+        else
+        {
+            <div class="row g-3">
+                @foreach (var k in FiltrowaneKonfiguracje)
+                {
+                    var jestAktualna = k.RowId == RowId;
+
+                    <div class="col-6 col-md-4 col-xl-3">
+                        <div class="card texture-card h-100">
+
+                            <div class="texture-preview">
+                                @if (!string.IsNullOrEmpty(k.TeksturaPath))
+                                {
+                                    <img src="@k.TeksturaPath"
+                                         alt="@k.NazwaKoloru" />
+                                }
+                                else
+                                {
+                                    <div class="texture-empty">
+                                        <i class="bi bi-image"></i>
+                                        <span>Brak tekstury</span>
+                                    </div>
+                                }
+                        </div>
+
+                        <div class="card-body texture-card-body">
+                            <h6 class="texture-name"
+                                title="@k.NazwaKoloru">
+                                @(string.IsNullOrWhiteSpace(k.NazwaKoloru)
+                                                        ? "(bez nazwy)" : k.NazwaKoloru)
+                    </h6>
+
+                                <div class="texture-info">
+                                    <i class="bi bi-cpu"></i>
+                                    <span title="@k.IdSystemu">@k.IdSystemu</span>
+                                </div>
+
+                    @if (!string.IsNullOrWhiteSpace(k.Uwagi))
+                                {
+                                    <div class="texture-info mt-1">
+                                        <i class="bi bi-chat-left-text"></i>
+                                        <span title="@k.Uwagi">@k.Uwagi</span>
+                                    </div>
+                                }
+
+                            <div class="texture-date">
+                                <i class="bi bi-clock"></i>
+                                @((k.DataModyfikacji ?? k.DataUtworzenia)
+                                                        .ToLocalTime().ToString("yyyy-MM-dd HH:mm"))
+                    </div>
+                </div>
+
+                            <div class="texture-card-actions">
+                                <button class="btn texture-btn-edit"
+                                        @onclick="() => EdytujInna(k.RowId)"
+                                        disabled="@jestAktualna"
+                                        title="Edytuj konfigurację">
+                                    <i class="bi bi-pencil-square"></i>
+                                    <span>@(jestAktualna ? "Otwarta" : "Edytuj")</span>
+                                </button>
+
+                                <button class="btn texture-btn-copy"
+                                        @onclick="() => KopiujSciezke(k.TeksturaPath)"
+                                        disabled="@(string.IsNullOrEmpty(k.TeksturaPath))"
+                                        title="Kopiuj ścieżkę tekstury">
+                                    <i class="bi bi-clipboard"></i>
+                                </button>
+
+                    @if (!string.IsNullOrEmpty(k.TeksturaPath))
+                                {
+                                    <a href="@k.TeksturaPath"
+                                       target="_blank"
+                                       rel="noopener noreferrer"
+                                       class="btn texture-btn-open"
+                                       title="Otwórz teksturę w nowej karcie">
+                                        <i class="bi bi-box-arrow-up-right"></i>
+                                    </a>
+                                }
+
+                                <button class="btn texture-btn-delete ms-auto"
+                                        @onclick="() => UsunInna(k)"
+                                        title="Usuń konfigurację">
+                                    <i class="bi bi-trash3"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    }
+</div>
+
+<style>
+    /* Strefa wklejania tekstury */
+    .paste-zone {
+        border: 2px dashed #adb5bd;
+        border-radius: .5rem;
+        padding: 1.5rem;
+        min-height: 280px;
+        background-color: #f8f9fa;
+        cursor: pointer;
+        transition: border-color .2s, background-color .2s;
+    }
+
+        .paste-zone:focus,
+        .paste-zone:hover {
+            border-color: #0d6efd;
+            background-color: #e7f1ff;
+            outline: none;
+        }
+
+    /* Nagłówek biblioteki tekstur */
+    .texture-toolbar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 18px;
+        padding: 18px 20px;
+        background: #fff;
+        border: 1px solid #dee5ed;
+        border-radius: 12px;
+        box-shadow: 0 3px 12px rgba(30, 50, 80, .06);
+    }
+
+    .texture-toolbar-title {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+    }
+
+        .texture-toolbar-title h4 {
+            font-weight: 700;
+            color: #25364a;
+        }
+
+    .texture-toolbar-icon {
+        width: 46px;
+        height: 46px;
+        flex: 0 0 46px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #e8f1ff;
+        color: #1769d2;
+        border-radius: 11px;
+        font-size: 23px;
+    }
+
+    .texture-count {
+        background: #e9edf3;
+        color: #43536a;
+        padding: 5px 11px;
+        border-radius: 20px;
+        font-weight: 700;
+        font-size: 13px;
+    }
+
+    .texture-toolbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+
+    .texture-search {
+        min-width: 260px;
+        height: 42px;
+        border-radius: 8px;
+    }
+
+    .btn-new-texture {
+        min-height: 42px;
+        padding: 9px 18px;
+        border-radius: 8px;
+        font-weight: 600;
+        box-shadow: 0 3px 8px rgba(25, 135, 84, .2);
+        transition: transform .2s ease, box-shadow .2s ease;
+    }
+
+        .btn-new-texture:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 12px rgba(25, 135, 84, .3);
+        }
+
+    /* Karty tekstur */
+    .texture-card {
+        border: 1px solid #dce3eb;
+        border-radius: 11px;
+        overflow: hidden;
+        background: #fff;
+        box-shadow: 0 2px 7px rgba(30, 50, 80, .06);
+        transition: transform .2s ease, box-shadow .2s ease;
+    }
+
+        .texture-card:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 7px 20px rgba(30, 50, 80, .13);
+        }
+
+    .texture-preview {
+        position: relative;
+        aspect-ratio: 1 / 1;
+        background: #f0f3f7;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+    }
+
+        .texture-preview img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transition: transform .3s ease;
+        }
+
+    .texture-card:hover .texture-preview img {
+        transform: scale(1.04);
+    }
+
+    .texture-empty {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        color: #8995a5;
+    }
+
+        .texture-empty i {
+            font-size: 42px;
+        }
+
+        .texture-empty span {
+            font-size: 12px;
+        }
+
+    .texture-card-body {
+        padding: 12px;
+    }
+
+    .texture-name {
+        color: #27384c;
+        font-weight: 700;
+        font-size: 14px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        margin-bottom: 10px;
+    }
+
+    .texture-info {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: #77869a;
+        font-size: 11px;
+        min-width: 0;
+    }
+
+        .texture-info span {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+    .texture-date {
+        color: #929eac;
+        font-size: 10px;
+        margin-top: 10px;
+    }
+
+    /* Wyraźne przyciski akcji */
+    .texture-card-actions {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 10px;
+        background: #f7f9fc;
+        border-top: 1px solid #e6ebf1;
+    }
+
+        .texture-card-actions .btn {
+            min-width: 36px;
+            height: 36px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 0 10px;
+            border-radius: 7px;
+            font-size: 13px;
+            transition: background .18s ease, color .18s ease, border-color .18s ease;
+        }
+
+    .texture-btn-edit {
+        flex: 1;
+        background: #1769d2;
+        color: #fff;
+        border: 1px solid #1769d2;
+        font-weight: 600;
+    }
+
+        .texture-btn-edit:hover:not(:disabled) {
+            background: #0c52ad;
+            border-color: #0c52ad;
+            color: #fff;
+        }
+
+        .texture-btn-edit:disabled {
+            background: #e4ebf3;
+            color: #526579;
+            border-color: #d3dde8;
+            opacity: 1;
+            cursor: default;
+        }
+
+    .texture-btn-copy {
+        background: #e9f0f8;
+        color: #315b85;
+        border: 1px solid #d1deec;
+    }
+
+        .texture-btn-copy:hover:not(:disabled) {
+            background: #d7e8fa;
+            color: #174e89;
+        }
+
+        .texture-btn-copy:disabled {
+            opacity: .35;
+        }
+
+    .texture-btn-open {
+        background: #e3f4f8;
+        color: #087990;
+        border: 1px solid #b8e3ec;
+    }
+
+        .texture-btn-open:hover {
+            background: #c9edf4;
+            color: #055160;
+        }
+
+    .texture-btn-delete {
+        background: #fff0f0;
+        color: #c62828;
+        border: 1px solid #f2caca;
+    }
+
+        .texture-btn-delete:hover {
+            background: #dc3545;
+            color: #fff;
+            border-color: #dc3545;
+        }
+
+    @@media (max-width: 600px) {
+        .texture-toolbar
+
+    {
+        align-items: stretch;
+    }
+
+    .texture-toolbar-actions {
+        width: 100%;
+    }
+
+    .texture-search {
+        width: 100%;
+        min-width: 0;
+    }
+
+    .btn-new-texture {
+        width: 100%;
+    }
+
+    .texture-card-actions {
+        gap: 5px;
+        padding: 7px;
+    }
+
+        .texture-card-actions .btn {
+            min-width: 32px;
+            padding: 0 7px;
+        }
+
+    }</style>
+
+@code {
+    [Parameter]
+    public Guid RowId { get; set; }
+
+    private IReadOnlyList<KonfiguracjaKoloruOkna> _items = Array.Empty<KonfiguracjaKoloruOkna>();
+    private KonfiguracjaKoloruOkna? Edytowany;
+    private Guid? _zapamietanyId;
+
+    private string _importJson = "";
+    private string _filtr = "";
+    private bool _pokazImport = false;
+    private bool _ladowanie = true;
+    private bool _zapisywanie = false;
+    private int _wersjaTekstury = 0;
+
+    private DotNetObjectReference<BudowaKolorowOkien>? _objRef;
+    private bool _jsZarejestrowany = false;
+
+    // ⭐ Galeria – filtrowana lista
+    private List<KonfiguracjaKoloruOkna> FiltrowaneKonfiguracje
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_filtr))
+                return _items.OrderByDescending(x => x.DataModyfikacji ?? x.DataUtworzenia).ToList();
+
+            var f = _filtr.Trim();
+            return _items
+                .Where(x =>
+                    (x.NazwaKoloru?.Contains(f, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (x.Uwagi?.Contains(f, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    x.IdSystemu.ToString().Contains(f, StringComparison.OrdinalIgnoreCase) ||
+                    x.RowId.ToString().Contains(f, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(x => x.DataModyfikacji ?? x.DataUtworzenia)
+                .ToList();
+        }
+    }
+
+    private Guid? _lastRowId;
+
+    protected override void OnInitialized()
+    {
+        KonfigService.OnChange += HandleChange;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _jsZarejestrowany) return;
+
+        try
+        {
+            _objRef ??= DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("rejestrujWklejanieObrazu", _objRef);
+            _jsZarejestrowany = true;
+            Console.WriteLine("[OK] rejestrujWklejanieObrazu zarejestrowane");
+        }
+        catch (JSException ex)
+        {
+            Console.WriteLine($"[BŁĄD JS] {ex.Message}");
+            // Opcjonalnie: ostrzeżenie dla użytkownika – ale NIE przy każdym renderze
+            await Message.Warning(
+                "Funkcja wklejania Ctrl+V niedostępna – sprawdź konsolę (F12).", 3);
+        }
+    }
+
+    // ⭐ KLUCZOWE – wywoływane przy każdej zmianie RowId w URL
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_lastRowId == RowId) return;
+        _lastRowId = RowId;
+        await ZaladujKonfiguracje();
+    }
+
+    private async Task ZaladujKonfiguracje()
+    {
+        _ladowanie = true;
+        try
+        {
+            await KonfigService.EnsureLoadedAsync();
+            Odswiez();
+
+            var existing = _items.FirstOrDefault(x => x.RowId == RowId);
+            if (existing is not null)
+                WybierzDoEdycji(existing);
+            else
+                Nowy();
+        }
+        catch (Exception ex)
+        {
+            await Message.Error($"Błąd ładowania: {ex.Message}", 3);
+            Edytowany = null;
+        }
+        finally
+        {
+            _ladowanie = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task Inicjalizuj()
+    {
+        _ladowanie = true;
+        try
+        {
+            await KonfigService.EnsureLoadedAsync();
+            Odswiez();
+
+            var existing = _items.FirstOrDefault(x => x.RowId == RowId);
+            if (existing is not null)
+                WybierzDoEdycji(existing);
+            else
+                Nowy();
+
+            if (!_jsZarejestrowany)
+            {
+                _objRef = DotNetObjectReference.Create(this);
+                await JS.InvokeVoidAsync("rejestrujWklejanieObrazu", _objRef);
+                _jsZarejestrowany = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            await Message.Error($"Błąd ładowania: {ex.Message}", 3);
+            Console.Error.WriteLine($"Błąd ładowania konfiguracji kolorów okien: {ex}");
+            Edytowany = null;
+        }
+        finally
+        {
+            _ladowanie = false;
+            StateHasChanged();
+        }
+    }
+
+    private void HandleChange() => InvokeAsync(() =>
+    {
+        Odswiez();
+
+        if (_zapamietanyId.HasValue && Edytowany is not null)
+        {
+            var refreshed = _items.FirstOrDefault(x => x.RowId == _zapamietanyId.Value);
+            if (refreshed is not null)
+            {
+                Edytowany.IdSystemu = refreshed.IdSystemu;
+                Edytowany.NazwaKoloru = refreshed.NazwaKoloru;
+                Edytowany.Uwagi = refreshed.Uwagi;
+                Edytowany.TeksturaPath = refreshed.TeksturaPath;
+                Edytowany.DataModyfikacji = refreshed.DataModyfikacji;
+            }
+        }
+        StateHasChanged();
+    });
+
+    private void Odswiez() => _items = KonfigService.GetAll();
+
+    private void WybierzDoEdycji(KonfiguracjaKoloruOkna k)
+    {
+        Edytowany = k.Clone();
+        _zapamietanyId = k.RowId;
+    }
+
+    private void Nowy()
+    {
+        Edytowany = new KonfiguracjaKoloruOkna
+        {
+            RowId = RowId,
+            IdSystemu = Guid.NewGuid(),
+            NazwaKoloru = "Nowy kolor",
+            Uwagi = string.Empty
+        };
+        _zapamietanyId = RowId;
+    }
+
+    private void ZmienIdSystemu(ChangeEventArgs e)
+    {
+        if (Edytowany is null) return;
+        if (Guid.TryParse(e.Value?.ToString(), out var g))
+            Edytowany.IdSystemu = g;
+    }
+
+    // ═══════════════ GALERIA – akcje ═══════════════
+
+    private void EdytujInna(Guid rowId)
+    {
+        if (rowId == RowId) return; // już jesteśmy w edycji tej konfiguracji
+        Navigation.NavigateTo($"/budowa-kolorow-okien/{rowId}");
+    }
+
+    private void NowaKonfiguracja()
+    {
+        var newId = Guid.NewGuid();
+        Navigation.NavigateTo($"/budowa-kolorow-okien/{newId}");
+    }
+
+    private async Task UsunInna(KonfiguracjaKoloruOkna k)
+    {
+        var nazwa = string.IsNullOrWhiteSpace(k.NazwaKoloru) ? "(bez nazwy)" : k.NazwaKoloru;
+        var confirm = await JS.InvokeAsync<bool>("confirm",
+            $"Czy na pewno usunąć konfigurację „{nazwa}”?\nPlik tekstury zostanie usunięty z serwera.");
+        if (!confirm) return;
+
+        try
+        {
+            await KonfigService.DeleteAsync(k.RowId);
+            await Message.Info($"Usunięto: {nazwa}", 1.5);
+
+            // Jeśli usuwamy aktualnie edytowaną – przejdź do „Nowy”
+            if (k.RowId == RowId)
+            {
+                var existing = _items.FirstOrDefault(x => x.RowId == RowId);
+                if (existing is not null)
+                    WybierzDoEdycji(existing);
+                else
+                    Nowy();
+            }
+        }
+        catch (Exception ex)
+        {
+            await Message.Error($"Błąd usuwania: {ex.Message}", 3);
+        }
+    }
+
+    private async Task KopiujSciezke(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            await Message.Warning("Ta konfiguracja nie ma tekstury.", 1.5);
+            return;
+        }
+        await JS.InvokeVoidAsync("navigator.clipboard.writeText", path);
+        await Message.Info("Ścieżka skopiowana.", 1.5);
+    }
+
+    private Task KopiujSciezkeAktualnej() =>
+        KopiujSciezke(Edytowany?.TeksturaPath);
+
+    // ═══════════════ ZAPIS / USUŃ / IMPORT / EKSPORT / RESET ═══════════════
+
+    private async Task Zapisz()
+    {
+        if (Edytowany is null) return;
+
+        if (string.IsNullOrWhiteSpace(Edytowany.NazwaKoloru))
+        {
+            await Message.Warning("Nadaj nazwę kolorowi.", 2);
+            return;
+        }
+
+        if (Edytowany.IdSystemu == Guid.Empty)
+        {
+            await Message.Warning("Podaj IdSystemu (GUID).", 2);
+            return;
+        }
+
+        _zapisywanie = true;
+        try
+        {
+            _zapamietanyId = Edytowany.RowId;
+            await KonfigService.SaveAsync(Edytowany);
+            await Message.Success($"Zapisano: {Edytowany.NazwaKoloru}", 2);
+        }
+        catch (Exception ex)
+        {
+            await Message.Error($"Błąd zapisu: {ex.Message}", 3);
+        }
+        finally
+        {
+            _zapisywanie = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task Anuluj()
+    {
+        var existing = _items.FirstOrDefault(x => x.RowId == RowId);
+        if (existing is not null)
+        {
+            WybierzDoEdycji(existing);
+            await Message.Info("Przywrócono stan z bazy.", 1.5);
+        }
+        else
+        {
+            Nowy();
+            await Message.Info("Przywrócono nowy rekord.", 1.5);
+        }
+    }
+
+    private async Task Usun()
+    {
+        if (Edytowany is null) return;
+
+        var confirm = await JS.InvokeAsync<bool>("confirm",
+            $"Czy na pewno usunąć konfigurację „{Edytowany.NazwaKoloru}”?\nTa operacja jest nieodwracalna.");
+        if (!confirm) return;
+
+        try
+        {
+            await KonfigService.DeleteAsync(Edytowany.RowId);
+            Edytowany = null;
+            _zapamietanyId = null;
+            await Message.Info("Konfiguracja usunięta.", 1.5);
+        }
+        catch (Exception ex)
+        {
+            await Message.Error($"Błąd usuwania: {ex.Message}", 3);
+        }
+    }
+
+    private void PokazImport()
+    {
+        _importJson = "";
+        _pokazImport = true;
+    }
+
+    private async Task WykonajImport()
+    {
+        try
+        {
+            var msg = await KonfigService.ImportToServerAsync(_importJson, replaceAll: true);
+            _pokazImport = false;
+            Odswiez();
+            await Message.Success(msg, 2);
+        }
+        catch (Exception ex)
+        {
+            await Message.Error($"Błąd importu: {ex.Message}", 3);
+        }
+    }
+
+    private async Task Eksportuj()
+    {
+        try
+        {
+            var json = KonfigService.ExportJson();
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", json);
+            await Message.Success("JSON skopiowany do schowka.", 2);
+        }
+        catch (Exception ex)
+        {
+            await Message.Error($"Błąd eksportu: {ex.Message}", 3);
+        }
+    }
+
+    private async Task Resetuj()
+    {
+        var confirm = await JS.InvokeAsync<bool>("confirm",
+            "Przywrócić pustą bazę konfiguracji? Wszystkie dane i pliki zostaną utracone.");
+        if (!confirm) return;
+
+        try
+        {
+            await KonfigService.ResetAsync();
+            Edytowany = null;
+            _zapamietanyId = null;
+            await Message.Info("Reset wykonany.", 2);
+        }
+        catch (Exception ex)
+        {
+            await Message.Error($"Błąd resetu: {ex.Message}", 3);
+        }
+    }
+
+    // ═══════════════ CTRL+V ═══════════════
+
+    [JSInvokable]
+    public async Task OnImagePasted(string base64Image)
+    {
+        if (Edytowany is null || string.IsNullOrEmpty(base64Image)) return;
+
+        try
+        {
+            var bytes = Convert.FromBase64String(base64Image);
+            var path = await KonfigService.SaveTextureAsync(Edytowany.RowId, bytes);
+
+            Edytowany.TeksturaPath = path;
+            Edytowany.DataModyfikacji = DateTime.UtcNow;
+
+            await KonfigService.SaveAsync(Edytowany);
+            _wersjaTekstury++;
+            await Message.Success("Tekstura wklejona i zapisana.", 2);
+        }
+        catch (Exception ex)
+        {
+            await Message.Error($"Błąd wklejania: {ex.Message}", 3);
+        }
+        finally
+        {
+            StateHasChanged();
+        }
+    }
+
+    private async Task UsunTeksture()
+    {
+        if (Edytowany is null) return;
+
+        var confirm = await JS.InvokeAsync<bool>("confirm", "Usunąć teksturę?");
+        if (!confirm) return;
+
+        try
+        {
+            Edytowany.TeksturaPath = null;
+            await KonfigService.SaveAsync(Edytowany);
+            _wersjaTekstury++;
+            await Message.Info("Tekstura usunięta z konfiguracji.", 2);
+        }
+        catch (Exception ex)
+        {
+            await Message.Error($"Błąd usuwania tekstury: {ex.Message}", 3);
+        }
+        finally
+        {
+            StateHasChanged();
+        }
+    }
+
+    public void Dispose()
+    {
+        KonfigService.OnChange -= HandleChange;
+        _objRef?.Dispose();
+    }
+}

@@ -75,6 +75,8 @@ builder.Services.AddScoped<ElementLiniowyService>();
 
 builder.Services.AddScoped<GEORGE.Client.Pages.Szyby.PakietSzybowyService>();
 
+builder.Services.AddScoped<GEORGE.Client.Services.KonfiguracjaKoloruOknaService>();
+
 builder.Services.AddHighlightJS();
 
 // Globalizacja
