@@ -1,7 +1,10 @@
 ﻿@using GEORGE.Client.Pages.Models
+@using GEORGE.Client.Services
+@using GEORGE.Shared.Models
 @using GEORGE.Shared.ViewModels
 @inject HttpClient Http;
 @inject GEORGE.Client.Pages.KonfiguratorOkien.ShapeTransferService ShapeService
+@inject KonfiguracjaKoloruOknaService KonfiguracjaKoloruOknaService
 
 @if (Model == null)
 {
@@ -531,53 +534,111 @@ else
             @* ═══════════════════════════════════════════════════════════ *@
             @* ZAKŁADKA 3: KOLORYSTYKA                                     *@
             @* ═══════════════════════════════════════════════════════════ *@
+
             <AntDesign.TabPane Key="3" Tab="Kolorystyka">
 
-                <div class="mb-2">
-                    <label>Kolor zewnętrzny</label>
+                <div class="row g-3">
 
-                    <select class="form-select"
-                            @bind="Model.KolorZewnetrzny">
-                        <option value="">-- Wybierz kolor --</option>
+                    @* KOLOR ZEWNĘTRZNY *@
+                    <div class="col-md-6">
+                        <label class="form-label">Kolor zewnętrzny</label>
 
-                        @foreach (var tekstura in ListaTekstur)
-                        {
-                            <option value="@tekstura">@Path.GetFileNameWithoutExtension(tekstura)</option>
+                        <select class="form-select"
+                                value="@Model.KolorZewnetrzny"
+                                @onchange="ZmienKolorZewnetrzny">
+
+                            <option value="">-- Wybierz kolor --</option>
+
+                            @foreach (var kolor in ListaKolorowSystemu)
+                            {
+                                <option value="@kolor.RowId.ToString()">
+                                    @kolor.NazwaKoloru
+                                </option>
+                            }
+
+                        </select>
+
+                        @{
+                            var teksturaZewnetrzna =
+                            PobierzKolor(Model.KolorZewnetrzny);
                         }
-                    </select>
 
-                    @if (!string.IsNullOrEmpty(Model.KolorZewnetrzny))
-                    {
-                        <img src="@($"/tekstury/{Model.KolorZewnetrzny}")"
-                             style="width:100px; height:100px; object-fit:cover; margin-top:5px;" />
-                    }
-                </div>
-
-                <div class="mb-2">
-                    <label>Kolor wewnętrzny</label>
-
-                    <select class="form-select"
-                            @bind="Model.KolorWewnetrzny">
-                        <option value="">-- Wybierz kolor --</option>
-
-                        @foreach (var tekstura in ListaTekstur)
+                        @if (teksturaZewnetrzna != null &&
+                                            !string.IsNullOrWhiteSpace(teksturaZewnetrzna.TeksturaPath))
                         {
-                            <option value="@tekstura">@Path.GetFileNameWithoutExtension(tekstura)</option>
+                            <div class="mt-2">
+                                <img src="@PobierzUrlTekstury(teksturaZewnetrzna.TeksturaPath)"
+                                     alt="@teksturaZewnetrzna.NazwaKoloru"
+                                     style="width:100px;
+                                        height:100px;
+                                        object-fit:cover;
+                                        border-radius:6px;
+                                        border:1px solid #ccc;" />
+
+                                <div class="small text-muted mt-1">
+                                    @teksturaZewnetrzna.NazwaKoloru
+                                </div>
+                            </div>
                         }
-                    </select>
+                    </div>
 
-                    @if (!string.IsNullOrEmpty(Model.KolorWewnetrzny))
-                    {
-                        <img src="@($"/tekstury/{Model.KolorWewnetrzny}")"
-                             style="width:100px; height:100px; object-fit:cover; margin-top:5px;" />
-                    }
+                    @* KOLOR WEWNĘTRZNY *@
+                    <div class="col-md-6">
+                        <label class="form-label">Kolor wewnętrzny</label>
+
+                        <select class="form-select"
+                                value="@Model.KolorWewnetrzny"
+                                @onchange="ZmienKolorWewnetrzny">
+
+                            <option value="">-- Wybierz kolor --</option>
+
+                            @foreach (var kolor in ListaKolorowSystemu)
+                            {
+                                <option value="@kolor.RowId.ToString()">
+                                    @kolor.NazwaKoloru
+                                </option>
+                            }
+
+                        </select>
+
+                        @{
+                            var teksturaWewnetrzna =
+                            PobierzKolor(Model.KolorWewnetrzny);
+                        }
+
+                        @if (teksturaWewnetrzna != null &&
+                                            !string.IsNullOrWhiteSpace(teksturaWewnetrzna.TeksturaPath))
+                        {
+                            <div class="mt-2">
+                                <img src="@PobierzUrlTekstury(teksturaWewnetrzna.TeksturaPath)"
+                                     alt="@teksturaWewnetrzna.NazwaKoloru"
+                                     style="width:100px;
+                                        height:100px;
+                                        object-fit:cover;
+                                        border-radius:6px;
+                                        border:1px solid #ccc;" />
+
+                                <div class="small text-muted mt-1">
+                                    @teksturaWewnetrzna.NazwaKoloru
+                                </div>
+                            </div>
+                        }
+                    </div>
+
+                    @* USZCZELKA *@
+                    <div class="col-12">
+                        <label class="form-label">
+                            Kolor uszczelki szyby lub silikonu
+                        </label>
+
+                        <AntDesign.Input @bind-Value="Model.KolorUszczelkiSzyby"
+                                         Style="width:100%;" />
+                    </div>
+
                 </div>
 
-                <div class="mb-2">
-                    <label>Kolor uszczelki szyby lub silikonu</label>
-                    <AntDesign.Input @bind-Value="Model.KolorUszczelkiSzyby" Style="width: 100%;" />
-                </div>
             </AntDesign.TabPane>
+
 
             @* ═══════════════════════════════════════════════════════════ *@
             @* ZAKŁADKA 4: SZCZEGÓŁY TECHNICZNE                            *@
@@ -702,6 +763,9 @@ else
     public ConstWlasciwosciOkna? Model { get; set; }
 
     [Parameter]
+    public Guid RowIdSystemu { get; set; }
+
+    [Parameter]
     public EventCallback<ConstWlasciwosciOkna> OnSave { get; set; }
 
     private bool jestZmianaGabarytow = false;
@@ -715,13 +779,100 @@ else
     private string _calculatorExpression = "";
     private int _currentEditingIndex = -1;
 
-    private List<string> ListaTekstur = new();
+    // private List<string> ListaTekstur = new();
 
     protected override async Task OnInitializedAsync()
     {
-        ListaTekstur = await Http.GetFromJsonAsync<List<string>>(
-            "api/tekstury"
-        ) ?? new List<string>();
+        await ZaladujKolorySystemuAsync();
+    }
+
+    private List<KonfiguracjaKoloruOkna> ListaKolorowSystemu = new();
+
+    private async Task ZaladujKolorySystemuAsync()
+    {
+        try
+        {
+            if (RowIdSystemu == Guid.Empty)
+            {
+                ListaKolorowSystemu.Clear();
+                return;
+            }
+
+            await KonfiguracjaKoloruOknaService.EnsureLoadedAsync(RowIdSystemu);
+
+            ListaKolorowSystemu =
+                KonfiguracjaKoloruOknaService.GetAll(RowIdSystemu)
+                .Where(x => x.IdSystemu == RowIdSystemu)
+                .OrderBy(x => x.NazwaKoloru)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Błąd pobierania kolorów: {ex.Message}");
+            ListaKolorowSystemu.Clear();
+        }
+    }
+
+    private void ZmienKolorZewnetrzny(ChangeEventArgs e)
+    {
+        var wybranyRowId = e.Value?.ToString();
+
+        Model.KolorZewnetrzny = wybranyRowId;
+
+        if (Guid.TryParse(wybranyRowId, out var rowId))
+        {
+            var kolor = ListaKolorowSystemu
+                .FirstOrDefault(x => x.RowId == rowId);
+
+            Model.GuidKolorZewnetrzny = kolor?.TeksturaPath;
+        }
+        else
+        {
+            Model.GuidKolorZewnetrzny = null;
+        }
+    }
+
+    private void ZmienKolorWewnetrzny(ChangeEventArgs e)
+    {
+        var wybranyRowId = e.Value?.ToString();
+
+        Model.KolorWewnetrzny = wybranyRowId;
+
+        if (Guid.TryParse(wybranyRowId, out var rowId))
+        {
+            var kolor = ListaKolorowSystemu
+                .FirstOrDefault(x => x.RowId == rowId);
+
+            Model.GuidKolorWewnetrzny = kolor?.TeksturaPath;
+        }
+        else
+        {
+            Model.GuidKolorWewnetrzny = null;
+        }
+    }
+
+    private KonfiguracjaKoloruOkna? PobierzKolor(string? rowId)
+    {
+        if (!Guid.TryParse(rowId, out var id))
+            return null;
+
+        return ListaKolorowSystemu
+            .FirstOrDefault(x => x.RowId == id);
+    }
+
+    private string PobierzUrlTekstury(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return string.Empty;
+
+        path = path.Replace("\\", "/").Trim();
+
+        // Jeżeli baza przechowuje już pełną ścieżkę URL.
+        if (path.StartsWith("/", StringComparison.Ordinal))
+            return path;
+
+        // Jeżeli baza przechowuje tylko nazwę pliku.
+        return $"/tekstury/{Path.GetFileName(path)}";
     }
 
     private void ShowCalculator(int index)

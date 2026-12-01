@@ -1,4 +1,4 @@
-﻿@page "/budowa-kolorow-okien/{RowId:guid}"
+﻿@page "/budowa-kolorow-okien/{RowIdSystemu:guid}"
 @using GEORGE.Shared.Models
 @using GEORGE.Client.Services
 @inject KonfiguracjaKoloruOknaService KonfigService
@@ -54,11 +54,11 @@
     </div>
 
     <div class="alert alert-info py-2 small mb-3">
-        <strong>RowId:</strong> <code>@RowId</code>
+        <strong>RowIdSystemu:</strong> <code>@RowIdSystemu</code>
         @if (Edytowany is not null)
         {
             <span class="ms-3">
-                <strong>IdSystemu:</strong> <code>@Edytowany.IdSystemu</code>
+                <strong>Edytowy Id Systemu:</strong> <code>@Edytowany.IdSystemu</code>
             </span>
         }
     </div>
@@ -94,18 +94,6 @@
                             <label class="form-label">RowId (identyfikator rekordu)</label>
                             <input class="form-control" value="@Edytowany.RowId" disabled />
                             <div class="form-text">Pochodzi z trasy – nie można zmienić.</div>
-                        </div>
-
-                        <div class="mb-3">
-                            <label class="form-label">IdSystemu (GUID systemu okiennego)</label>
-                            <input class="form-control"
-                                   value="@Edytowany.IdSystemu"
-                                   @onchange="ZmienIdSystemu"
-                                   placeholder="np. 3fa85f64-5717-4562-b3fc-2c963f66afa6" />
-                            @if (Edytowany.IdSystemu == Guid.Empty)
-                            {
-                                <div class="text-danger small mt-1">IdSystemu nie może być puste.</div>
-                            }
                         </div>
 
                         <div class="mb-3">
@@ -291,7 +279,7 @@
             <div class="row g-3">
                 @foreach (var k in FiltrowaneKonfiguracje)
                 {
-                    var jestAktualna = k.RowId == RowId;
+                    var jestAktualna = k.RowId == RowIdSystemu;
 
                     <div class="col-6 col-md-4 col-xl-3">
                         <div class="card texture-card h-100">
@@ -674,96 +662,141 @@
 
     }</style>
 
+
 @code {
     [Parameter]
-    public Guid RowId { get; set; }
+    public Guid RowIdSystemu { get; set; }
 
-    private IReadOnlyList<KonfiguracjaKoloruOkna> _items = Array.Empty<KonfiguracjaKoloruOkna>();
+    private IReadOnlyList<KonfiguracjaKoloruOkna> _items =
+        Array.Empty<KonfiguracjaKoloruOkna>();
+
     private KonfiguracjaKoloruOkna? Edytowany;
-    private Guid? _zapamietanyId;
 
     private string _importJson = "";
     private string _filtr = "";
-    private bool _pokazImport = false;
+
+    private bool _pokazImport;
     private bool _ladowanie = true;
-    private bool _zapisywanie = false;
-    private int _wersjaTekstury = 0;
+    private bool _zapisywanie;
+
+    private int _wersjaTekstury;
 
     private DotNetObjectReference<BudowaKolorowOkien>? _objRef;
-    private bool _jsZarejestrowany = false;
+    private bool _jsZarejestrowany;
 
-    // ⭐ Galeria – filtrowana lista
+    private Guid? _zaladowanySystemId;
+
+    // =========================================================
+    // FILTROWANIE GALERII
+    // =========================================================
+
     private List<KonfiguracjaKoloruOkna> FiltrowaneKonfiguracje
     {
         get
         {
-            if (string.IsNullOrWhiteSpace(_filtr))
-                return _items.OrderByDescending(x => x.DataModyfikacji ?? x.DataUtworzenia).ToList();
+            IEnumerable<KonfiguracjaKoloruOkna> query = _items;
 
-            var f = _filtr.Trim();
-            return _items
-                .Where(x =>
-                    (x.NazwaKoloru?.Contains(f, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    (x.Uwagi?.Contains(f, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    x.IdSystemu.ToString().Contains(f, StringComparison.OrdinalIgnoreCase) ||
-                    x.RowId.ToString().Contains(f, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(x => x.DataModyfikacji ?? x.DataUtworzenia)
+            if (!string.IsNullOrWhiteSpace(_filtr))
+            {
+                var f = _filtr.Trim();
+
+                query = query.Where(x =>
+                    (x.NazwaKoloru?.Contains(
+                        f, StringComparison.OrdinalIgnoreCase) ?? false) ||
+
+                    (x.Uwagi?.Contains(
+                        f, StringComparison.OrdinalIgnoreCase) ?? false) ||
+
+                    x.RowId.ToString().Contains(
+                        f, StringComparison.OrdinalIgnoreCase));
+            }
+
+            return query
+                .OrderByDescending(x =>
+                    x.DataModyfikacji ?? x.DataUtworzenia)
                 .ToList();
         }
     }
 
-    private Guid? _lastRowId;
+    // =========================================================
+    // INICJALIZACJA
+    // =========================================================
 
     protected override void OnInitialized()
     {
         KonfigService.OnChange += HandleChange;
     }
 
+    protected override async Task OnParametersSetAsync()
+    {
+        // RowIdSystemu jest identyfikatorem SYSTEMU,
+        // a nie identyfikatorem koloru.
+        if (RowIdSystemu == Guid.Empty)
+        {
+            Edytowany = null;
+            await Message.Error("Nieprawidłowy identyfikator systemu.", 3);
+            return;
+        }
+
+        // Nie przeładowujemy danych, jeśli parametr się nie zmienił.
+        if (_zaladowanySystemId == RowIdSystemu && Edytowany != null)
+            return;
+
+        await ZaladujKonfiguracje();
+    }
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender || _jsZarejestrowany) return;
+        if (!firstRender || _jsZarejestrowany)
+            return;
 
         try
         {
             _objRef ??= DotNetObjectReference.Create(this);
-            await JS.InvokeVoidAsync("rejestrujWklejanieObrazu", _objRef);
+
+            await JS.InvokeVoidAsync(
+                "rejestrujWklejanieObrazu",
+                _objRef);
+
             _jsZarejestrowany = true;
-            Console.WriteLine("[OK] rejestrujWklejanieObrazu zarejestrowane");
         }
         catch (JSException ex)
         {
-            Console.WriteLine($"[BŁĄD JS] {ex.Message}");
-            // Opcjonalnie: ostrzeżenie dla użytkownika – ale NIE przy każdym renderze
+            Console.WriteLine($"Błąd rejestracji Ctrl+V: {ex.Message}");
+
             await Message.Warning(
-                "Funkcja wklejania Ctrl+V niedostępna – sprawdź konsolę (F12).", 3);
+                "Funkcja wklejania obrazu Ctrl+V jest niedostępna.", 3);
         }
     }
 
-    // ⭐ KLUCZOWE – wywoływane przy każdej zmianie RowId w URL
-    protected override async Task OnParametersSetAsync()
-    {
-        if (_lastRowId == RowId) return;
-        _lastRowId = RowId;
-        await ZaladujKonfiguracje();
-    }
+    // =========================================================
+    // ŁADOWANIE KONFIGURACJI SYSTEMU
+    // =========================================================
 
     private async Task ZaladujKonfiguracje()
     {
         _ladowanie = true;
+
         try
         {
-            await KonfigService.EnsureLoadedAsync();
+            await KonfigService.EnsureLoadedAsync(RowIdSystemu);
+
             Odswiez();
 
-            var existing = _items.FirstOrDefault(x => x.RowId == RowId);
-            if (existing is not null)
-                WybierzDoEdycji(existing);
-            else
-                Nowy();
+            _zaladowanySystemId = RowIdSystemu;
+
+            // Po wejściu na stronę przygotowujemy NOWY kolor.
+            // Istniejące kolory są dostępne w galerii.
+            Nowy();
         }
         catch (Exception ex)
         {
-            await Message.Error($"Błąd ładowania: {ex.Message}", 3);
+            Console.Error.WriteLine(
+                $"Błąd ładowania konfiguracji kolorów: {ex}");
+
+            await Message.Error(
+                $"Błąd ładowania: {ex.Message}", 3);
+
             Edytowany = null;
         }
         finally
@@ -776,29 +809,20 @@
     private async Task Inicjalizuj()
     {
         _ladowanie = true;
+
         try
         {
-            await KonfigService.EnsureLoadedAsync();
+            await KonfigService.RefreshAsync(RowIdSystemu);
+
             Odswiez();
+            _zaladowanySystemId = RowIdSystemu;
 
-            var existing = _items.FirstOrDefault(x => x.RowId == RowId);
-            if (existing is not null)
-                WybierzDoEdycji(existing);
-            else
-                Nowy();
-
-            if (!_jsZarejestrowany)
-            {
-                _objRef = DotNetObjectReference.Create(this);
-                await JS.InvokeVoidAsync("rejestrujWklejanieObrazu", _objRef);
-                _jsZarejestrowany = true;
-            }
+            Nowy();
         }
         catch (Exception ex)
         {
-            await Message.Error($"Błąd ładowania: {ex.Message}", 3);
-            Console.Error.WriteLine($"Błąd ładowania konfiguracji kolorów okien: {ex}");
-            Edytowany = null;
+            await Message.Error(
+                $"Błąd odświeżania: {ex.Message}", 3);
         }
         finally
         {
@@ -807,136 +831,216 @@
         }
     }
 
-    private void HandleChange() => InvokeAsync(() =>
+    // =========================================================
+    // ODŚWIEŻANIE DANYCH
+    // =========================================================
+
+    private void Odswiez()
     {
-        Odswiez();
+        _items = KonfigService.GetAll(RowIdSystemu);
+    }
 
-        if (_zapamietanyId.HasValue && Edytowany is not null)
+    private void HandleChange()
+    {
+        _ = InvokeAsync(() =>
         {
-            var refreshed = _items.FirstOrDefault(x => x.RowId == _zapamietanyId.Value);
-            if (refreshed is not null)
-            {
-                Edytowany.IdSystemu = refreshed.IdSystemu;
-                Edytowany.NazwaKoloru = refreshed.NazwaKoloru;
-                Edytowany.Uwagi = refreshed.Uwagi;
-                Edytowany.TeksturaPath = refreshed.TeksturaPath;
-                Edytowany.DataModyfikacji = refreshed.DataModyfikacji;
-            }
-        }
-        StateHasChanged();
-    });
+            Odswiez();
 
-    private void Odswiez() => _items = KonfigService.GetAll();
+            if (Edytowany != null)
+            {
+                var refreshed = _items.FirstOrDefault(x =>
+                    x.RowId == Edytowany.RowId);
+
+                if (refreshed != null)
+                {
+                    // Aktualizujemy dane tylko wtedy,
+                    // gdy rekord należy do aktualnego systemu.
+                    Edytowany = refreshed.Clone();
+                }
+            }
+
+            StateHasChanged();
+        });
+    }
+
+    // =========================================================
+    // WYBÓR / NOWY KOLOR
+    // =========================================================
 
     private void WybierzDoEdycji(KonfiguracjaKoloruOkna k)
     {
+        if (k.IdSystemu != RowIdSystemu)
+            return;
+
         Edytowany = k.Clone();
-        _zapamietanyId = k.RowId;
     }
 
     private void Nowy()
     {
         Edytowany = new KonfiguracjaKoloruOkna
         {
-            RowId = RowId,
-            IdSystemu = Guid.NewGuid(),
+            Id = Guid.NewGuid(),
+
+            // Każdy kolor ma własny RowId.
+            RowId = Guid.NewGuid(),
+
+            // IdSystemu zawsze pochodzi z adresu strony.
+            IdSystemu = RowIdSystemu,
+
             NazwaKoloru = "Nowy kolor",
-            Uwagi = string.Empty
+            Uwagi = string.Empty,
+
+            DataUtworzenia = DateTime.UtcNow,
+            DataModyfikacji = null,
+            TeksturaPath = null
         };
-        _zapamietanyId = RowId;
     }
 
-    private void ZmienIdSystemu(ChangeEventArgs e)
-    {
-        if (Edytowany is null) return;
-        if (Guid.TryParse(e.Value?.ToString(), out var g))
-            Edytowany.IdSystemu = g;
-    }
-
-    // ═══════════════ GALERIA – akcje ═══════════════
+    // =========================================================
+    // GALERIA
+    // =========================================================
 
     private void EdytujInna(Guid rowId)
     {
-        if (rowId == RowId) return; // już jesteśmy w edycji tej konfiguracji
-        Navigation.NavigateTo($"/budowa-kolorow-okien/{rowId}");
+        var kolor = _items.FirstOrDefault(x =>
+            x.RowId == rowId &&
+            x.IdSystemu == RowIdSystemu);
+
+        if (kolor == null)
+            return;
+
+        // Nie zmieniamy adresu strony.
+        // Zmieniamy wyłącznie edytowany kolor.
+        WybierzDoEdycji(kolor);
     }
 
     private void NowaKonfiguracja()
     {
-        var newId = Guid.NewGuid();
-        Navigation.NavigateTo($"/budowa-kolorow-okien/{newId}");
+        Nowy();
     }
 
     private async Task UsunInna(KonfiguracjaKoloruOkna k)
     {
-        var nazwa = string.IsNullOrWhiteSpace(k.NazwaKoloru) ? "(bez nazwy)" : k.NazwaKoloru;
-        var confirm = await JS.InvokeAsync<bool>("confirm",
-            $"Czy na pewno usunąć konfigurację „{nazwa}”?\nPlik tekstury zostanie usunięty z serwera.");
-        if (!confirm) return;
+        if (k.IdSystemu != RowIdSystemu)
+        {
+            await Message.Warning(
+                "Nie można usunąć koloru z innego systemu.", 2);
+            return;
+        }
+
+        var nazwa = string.IsNullOrWhiteSpace(k.NazwaKoloru)
+            ? "(bez nazwy)"
+            : k.NazwaKoloru;
+
+        var confirm = await JS.InvokeAsync<bool>(
+            "confirm",
+            $"Czy na pewno usunąć konfigurację „{nazwa}”?\nPlik tekstury zostanie usunięty, jeśli nie jest używany przez inny kolor.");
+
+        if (!confirm)
+            return;
 
         try
         {
-            await KonfigService.DeleteAsync(k.RowId);
-            await Message.Info($"Usunięto: {nazwa}", 1.5);
+            await KonfigService.DeleteAsync(
+                k.RowId,
+                RowIdSystemu);
 
-            // Jeśli usuwamy aktualnie edytowaną – przejdź do „Nowy”
-            if (k.RowId == RowId)
-            {
-                var existing = _items.FirstOrDefault(x => x.RowId == RowId);
-                if (existing is not null)
-                    WybierzDoEdycji(existing);
-                else
-                    Nowy();
-            }
+            Odswiez();
+
+            if (Edytowany?.RowId == k.RowId)
+                Nowy();
+
+            await Message.Success(
+                $"Usunięto: {nazwa}", 2);
         }
         catch (Exception ex)
         {
-            await Message.Error($"Błąd usuwania: {ex.Message}", 3);
+            await Message.Error(
+                $"Błąd usuwania: {ex.Message}", 3);
         }
     }
+
+    // =========================================================
+    // KOPIOWANIE ŚCIEŻKI
+    // =========================================================
 
     private async Task KopiujSciezke(string? path)
     {
-        if (string.IsNullOrEmpty(path))
+        if (string.IsNullOrWhiteSpace(path))
         {
-            await Message.Warning("Ta konfiguracja nie ma tekstury.", 1.5);
+            await Message.Warning(
+                "Ta konfiguracja nie ma tekstury.", 2);
             return;
         }
-        await JS.InvokeVoidAsync("navigator.clipboard.writeText", path);
-        await Message.Info("Ścieżka skopiowana.", 1.5);
+
+        try
+        {
+            await JS.InvokeVoidAsync(
+                "navigator.clipboard.writeText",
+                path);
+
+            await Message.Info(
+                "Ścieżka skopiowana.", 2);
+        }
+        catch (Exception ex)
+        {
+            await Message.Error(
+                $"Nie udało się skopiować ścieżki: {ex.Message}", 3);
+        }
     }
 
-    private Task KopiujSciezkeAktualnej() =>
-        KopiujSciezke(Edytowany?.TeksturaPath);
+    private Task KopiujSciezkeAktualnej()
+    {
+        return KopiujSciezke(Edytowany?.TeksturaPath);
+    }
 
-    // ═══════════════ ZAPIS / USUŃ / IMPORT / EKSPORT / RESET ═══════════════
+    // =========================================================
+    // ZAPIS
+    // =========================================================
 
     private async Task Zapisz()
     {
-        if (Edytowany is null) return;
+        if (Edytowany == null)
+            return;
 
         if (string.IsNullOrWhiteSpace(Edytowany.NazwaKoloru))
         {
-            await Message.Warning("Nadaj nazwę kolorowi.", 2);
+            await Message.Warning(
+                "Nadaj nazwę kolorowi.", 2);
             return;
         }
 
-        if (Edytowany.IdSystemu == Guid.Empty)
+        if (RowIdSystemu == Guid.Empty)
         {
-            await Message.Warning("Podaj IdSystemu (GUID).", 2);
+            await Message.Error(
+                "Nieprawidłowy identyfikator systemu.", 2);
             return;
         }
 
         _zapisywanie = true;
+
         try
         {
-            _zapamietanyId = Edytowany.RowId;
-            await KonfigService.SaveAsync(Edytowany);
-            await Message.Success($"Zapisano: {Edytowany.NazwaKoloru}", 2);
+            // Zabezpieczenie: strona nigdy nie zapisuje
+            // koloru do innego systemu.
+            Edytowany.IdSystemu = RowIdSystemu;
+
+            if (Edytowany.RowId == Guid.Empty)
+                Edytowany.RowId = Guid.NewGuid();
+
+            var saved = await KonfigService.SaveAsync(Edytowany);
+
+            Odswiez();
+
+            WybierzDoEdycji(saved);
+
+            await Message.Success(
+                $"Zapisano kolor: {saved.NazwaKoloru}", 2);
         }
         catch (Exception ex)
         {
-            await Message.Error($"Błąd zapisu: {ex.Message}", 3);
+            await Message.Error(
+                $"Błąd zapisu: {ex.Message}", 3);
         }
         finally
         {
@@ -945,41 +1049,87 @@
         }
     }
 
+    // =========================================================
+    // ANULOWANIE ZMIAN
+    // =========================================================
+
     private async Task Anuluj()
     {
-        var existing = _items.FirstOrDefault(x => x.RowId == RowId);
-        if (existing is not null)
+        if (Edytowany == null)
+        {
+            Nowy();
+            return;
+        }
+
+        var existing = _items.FirstOrDefault(x =>
+            x.RowId == Edytowany.RowId &&
+            x.IdSystemu == RowIdSystemu);
+
+        if (existing != null)
         {
             WybierzDoEdycji(existing);
-            await Message.Info("Przywrócono stan z bazy.", 1.5);
+
+            await Message.Info(
+                "Przywrócono stan zapisany w bazie.", 2);
         }
         else
         {
             Nowy();
-            await Message.Info("Przywrócono nowy rekord.", 1.5);
+
+            await Message.Info(
+                "Przygotowano nową konfigurację.", 2);
         }
     }
+
+    // =========================================================
+    // USUWANIE AKTUALNEGO KOLORU
+    // =========================================================
 
     private async Task Usun()
     {
-        if (Edytowany is null) return;
+        if (Edytowany == null)
+            return;
 
-        var confirm = await JS.InvokeAsync<bool>("confirm",
+        var existing = _items.FirstOrDefault(x =>
+            x.RowId == Edytowany.RowId &&
+            x.IdSystemu == RowIdSystemu);
+
+        if (existing == null)
+        {
+            // Nowy, jeszcze niezapisany kolor.
+            Nowy();
+            return;
+        }
+
+        var confirm = await JS.InvokeAsync<bool>(
+            "confirm",
             $"Czy na pewno usunąć konfigurację „{Edytowany.NazwaKoloru}”?\nTa operacja jest nieodwracalna.");
-        if (!confirm) return;
+
+        if (!confirm)
+            return;
 
         try
         {
-            await KonfigService.DeleteAsync(Edytowany.RowId);
-            Edytowany = null;
-            _zapamietanyId = null;
-            await Message.Info("Konfiguracja usunięta.", 1.5);
+            await KonfigService.DeleteAsync(
+                existing.RowId,
+                RowIdSystemu);
+
+            Odswiez();
+            Nowy();
+
+            await Message.Success(
+                "Konfiguracja została usunięta.", 2);
         }
         catch (Exception ex)
         {
-            await Message.Error($"Błąd usuwania: {ex.Message}", 3);
+            await Message.Error(
+                $"Błąd usuwania: {ex.Message}", 3);
         }
     }
+
+    // =========================================================
+    // IMPORT
+    // =========================================================
 
     private void PokazImport()
     {
@@ -991,72 +1141,133 @@
     {
         try
         {
-            var msg = await KonfigService.ImportToServerAsync(_importJson, replaceAll: true);
+            // Import zastępuje dane tylko w RowIdSystemu.
+            var msg = await KonfigService.ImportToServerAsync(
+                _importJson,
+                replaceAll: true,
+                systemId: RowIdSystemu);
+
             _pokazImport = false;
+
             Odswiez();
+            Nowy();
+
             await Message.Success(msg, 2);
         }
         catch (Exception ex)
         {
-            await Message.Error($"Błąd importu: {ex.Message}", 3);
+            await Message.Error(
+                $"Błąd importu: {ex.Message}", 3);
         }
     }
+
+    // =========================================================
+    // EKSPORT
+    // =========================================================
 
     private async Task Eksportuj()
     {
         try
         {
-            var json = KonfigService.ExportJson();
-            await JS.InvokeVoidAsync("navigator.clipboard.writeText", json);
-            await Message.Success("JSON skopiowany do schowka.", 2);
+            var json = KonfigService.ExportJson(RowIdSystemu);
+
+            await JS.InvokeVoidAsync(
+                "navigator.clipboard.writeText",
+                json);
+
+            await Message.Success(
+                "JSON kolorów aktualnego systemu skopiowany do schowka.", 2);
         }
         catch (Exception ex)
         {
-            await Message.Error($"Błąd eksportu: {ex.Message}", 3);
+            await Message.Error(
+                $"Błąd eksportu: {ex.Message}", 3);
         }
     }
+
+    // =========================================================
+    // RESET TYLKO AKTUALNEGO SYSTEMU
+    // =========================================================
 
     private async Task Resetuj()
     {
-        var confirm = await JS.InvokeAsync<bool>("confirm",
-            "Przywrócić pustą bazę konfiguracji? Wszystkie dane i pliki zostaną utracone.");
-        if (!confirm) return;
+        var confirm = await JS.InvokeAsync<bool>(
+            "confirm",
+            "Czy wyczyścić konfiguracje kolorów tylko aktualnego systemu okiennego? Operacja jest nieodwracalna.");
+
+        if (!confirm)
+            return;
 
         try
         {
-            await KonfigService.ResetAsync();
-            Edytowany = null;
-            _zapamietanyId = null;
-            await Message.Info("Reset wykonany.", 2);
+            await KonfigService.ResetAsync(RowIdSystemu);
+
+            Odswiez();
+            Nowy();
+
+            await Message.Success(
+                "Konfiguracje aktualnego systemu zostały wyczyszczone.", 2);
         }
         catch (Exception ex)
         {
-            await Message.Error($"Błąd resetu: {ex.Message}", 3);
+            await Message.Error(
+                $"Błąd resetu: {ex.Message}", 3);
         }
     }
 
-    // ═══════════════ CTRL+V ═══════════════
+    // =========================================================
+    // CTRL + V – WKLEJANIE TEKSTURY
+    // =========================================================
 
     [JSInvokable]
     public async Task OnImagePasted(string base64Image)
     {
-        if (Edytowany is null || string.IsNullOrEmpty(base64Image)) return;
+        if (Edytowany == null ||
+            string.IsNullOrWhiteSpace(base64Image))
+            return;
 
         try
         {
             var bytes = Convert.FromBase64String(base64Image);
-            var path = await KonfigService.SaveTextureAsync(Edytowany.RowId, bytes);
 
-            Edytowany.TeksturaPath = path;
-            Edytowany.DataModyfikacji = DateTime.UtcNow;
+            if (bytes.Length == 0)
+                throw new InvalidOperationException("Obraz jest pusty.");
+
+            if (bytes.Length > 20_000_000)
+                throw new InvalidOperationException(
+                    "Obraz przekracza limit 20 MB.");
+
+            var rowId = Edytowany.RowId;
+
+            // Najpierw zapisujemy rekord koloru.
+            // Endpoint upload-texture wymaga istniejącego rekordu.
+            Edytowany.IdSystemu = RowIdSystemu;
 
             await KonfigService.SaveAsync(Edytowany);
+
+            // Dopiero teraz wysyłamy teksturę.
+            await KonfigService.SaveTextureAsync(
+                rowId,
+                RowIdSystemu,
+                bytes);
+
+            Odswiez();
+
+            var refreshed = _items.FirstOrDefault(x =>
+                x.RowId == rowId);
+
+            if (refreshed != null)
+                WybierzDoEdycji(refreshed);
+
             _wersjaTekstury++;
-            await Message.Success("Tekstura wklejona i zapisana.", 2);
+
+            await Message.Success(
+                "Tekstura została wklejona i zapisana.", 2);
         }
         catch (Exception ex)
         {
-            await Message.Error($"Błąd wklejania: {ex.Message}", 3);
+            await Message.Error(
+                $"Błąd wklejania tekstury: {ex.Message}", 3);
         }
         finally
         {
@@ -1064,28 +1275,73 @@
         }
     }
 
+    // =========================================================
+    // USUWANIE TEKSTURY
+    // =========================================================
+
     private async Task UsunTeksture()
     {
-        if (Edytowany is null) return;
+        if (Edytowany == null ||
+            string.IsNullOrWhiteSpace(Edytowany.TeksturaPath))
+            return;
 
-        var confirm = await JS.InvokeAsync<bool>("confirm", "Usunąć teksturę?");
-        if (!confirm) return;
+        var confirm = await JS.InvokeAsync<bool>(
+            "confirm",
+            "Czy na pewno usunąć teksturę tego koloru?");
+
+        if (!confirm)
+            return;
 
         try
         {
+            // Kontroler powinien usunąć poprzedni plik,
+            // jeśli po zapisie nie korzysta z niego inny rekord.
             Edytowany.TeksturaPath = null;
-            await KonfigService.SaveAsync(Edytowany);
+            Edytowany.IdSystemu = RowIdSystemu;
+
+            var saved = await KonfigService.SaveAsync(Edytowany);
+
+            Odswiez();
+            WybierzDoEdycji(saved);
+
             _wersjaTekstury++;
-            await Message.Info("Tekstura usunięta z konfiguracji.", 2);
+
+            await Message.Success(
+                "Tekstura została usunięta.", 2);
         }
         catch (Exception ex)
         {
-            await Message.Error($"Błąd usuwania tekstury: {ex.Message}", 3);
+            await Message.Error(
+                $"Błąd usuwania tekstury: {ex.Message}", 3);
         }
         finally
         {
             StateHasChanged();
         }
+    }
+
+    // =========================================================
+    // ZAMKNIĘCIE KOMPONENTU
+    // =========================================================
+
+    public async ValueTask DisposeAsync()
+    {
+        KonfigService.OnChange -= HandleChange;
+
+        try
+        {
+            if (_jsZarejestrowany)
+            {
+                await JS.InvokeVoidAsync(
+                    "usunRejestracjeWklejaniaObrazu");
+            }
+        }
+        catch
+        {
+            // Strona może być już zamknięta.
+        }
+
+        _objRef?.Dispose();
     }
 
     public void Dispose()

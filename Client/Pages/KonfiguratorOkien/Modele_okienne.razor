@@ -1903,7 +1903,7 @@
     <div @onkeydown="ObsluzKlawisz"
          tabindex="0">
 
-        <ZmienWymiaryOkna Model="constWlasciwosciOkna"
+        <ZmienWymiaryOkna Model="constWlasciwosciOkna" RowIdSystemu="Guid.Parse(SelectedSystemId ?? Guid.Empty.ToString())"
                           OnSave="PrzyjmijZmiany" />
 
     </div>
@@ -3342,7 +3342,7 @@
 
             _logger.LogDebug("🔵 HandleZapis: ZmienWymiaryOknaRecznie");
             await ZmienWymiaryOknaRecznie(strukturaZmieniona: false);
-            await ZmienWymiaryOknaRecznie(strukturaZmieniona: false);
+            //await ZmienWymiaryOknaRecznie(strukturaZmieniona: false);
             _logger.LogDebug("🔵 HandleZapis: OnlyRestrykcje");
             await OnlyRestrykcje();
 
@@ -10508,8 +10508,10 @@
             // =========================================================
 
             var baseUrl = Navigation.BaseUri;
-            var imageUrl = $"{baseUrl}api/images/{constWlasciwosciOkna.KolorWewnetrzny}";
+            var imageUrl = $"{baseUrl}api/images/{constWlasciwosciOkna.GuidKolorWewnetrzny}";
 
+            _logger.LogDebug($"RenderFrame -> Przygotowano {ksztaltyDoRysowania.Count} elementów do rysowania. Adres tekstury: {imageUrl}",
+                ksztaltyDoRysowania.Count, imageUrl);
             // =========================================================
             // 4. ZAPISANIE STANU CANVAS
             // =========================================================
@@ -11477,7 +11479,6 @@
                 await DrawContourSegmentsKontur(context, gs.Value.Generator.wewnetrznyKonturZLukami, "Pink", 4f);
             }
         }
-
 
         await DrawSingleGlassContourKontur(context);
         await DrawSingleOuterContourKontur(context);

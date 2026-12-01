@@ -26,6 +26,8 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
 
         public string KolorZewnetrzny { get; set; } = "sosna.jpg";
         public string KolorWewnetrzny { get; set; } = "sosna.jpg";
+        public string GuidKolorZewnetrzny { get; set; } = "RAL9016.jpg"; // domyślny kolor zewnętrzny
+        public string GuidKolorWewnetrzny { get; set; } = "RAL9016.jpg"; // domyślny kolor wewnętrzny
         public string KolorUszczelkiSzyby { get; set; }
         public string TypSzyby { get; set; }
         public float GruboscPakietu { get; set; }
