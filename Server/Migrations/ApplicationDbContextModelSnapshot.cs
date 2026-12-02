@@ -836,11 +836,9 @@ namespace GEORGE.Server.Migrations
 
             modelBuilder.Entity("GEORGE.Shared.Models.OkuciaElement", b =>
                 {
-                    b.Property<int>("RowId")
+                    b.Property<Guid>("RowId")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("RowId"));
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<bool>("Aktywny")
                         .HasColumnType("bit");
@@ -848,13 +846,13 @@ namespace GEORGE.Server.Migrations
                     b.Property<DateTime>("DataDodania")
                         .HasColumnType("datetime2");
 
-                    b.Property<decimal>("Grubosc")
-                        .HasColumnType("decimal(10,2)");
+                    b.Property<decimal?>("Grubosc")
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<string>("Nazwa")
                         .IsRequired()
-                        .HasMaxLength(150)
-                        .HasColumnType("nvarchar(150)");
+                        .HasMaxLength(250)
+                        .HasColumnType("nvarchar(250)");
 
                     b.Property<string>("NumerKatalogowy")
                         .HasMaxLength(100)
@@ -865,20 +863,20 @@ namespace GEORGE.Server.Migrations
                         .HasColumnType("nvarchar(100)");
 
                     b.Property<string>("Opis")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
 
-                    b.Property<decimal>("PunktBazowyX")
-                        .HasColumnType("decimal(10,2)");
+                    b.Property<decimal?>("PunktBazowyX")
+                        .HasColumnType("decimal(18,2)");
 
-                    b.Property<decimal>("PunktBazowyY")
-                        .HasColumnType("decimal(10,2)");
+                    b.Property<decimal?>("PunktBazowyY")
+                        .HasColumnType("decimal(18,2)");
 
-                    b.Property<int>("RowIdKategorii")
-                        .HasColumnType("int");
+                    b.Property<Guid>("RowIdKategorii")
+                        .HasColumnType("uniqueidentifier");
 
-                    b.Property<int>("RowIdSystemu")
-                        .HasColumnType("int");
+                    b.Property<Guid>("RowIdSystemu")
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("SciezkaDXF")
                         .HasMaxLength(500)
@@ -892,15 +890,15 @@ namespace GEORGE.Server.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
-                    b.Property<decimal>("Szerokosc")
-                        .HasColumnType("decimal(10,2)");
+                    b.Property<decimal?>("Szerokosc")
+                        .HasColumnType("decimal(18,2)");
 
-                    b.Property<decimal>("Wysokosc")
-                        .HasColumnType("decimal(10,2)");
+                    b.Property<decimal?>("Wysokosc")
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<string>("ZrodloDanych")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
 
                     b.HasKey("RowId");
 
@@ -913,11 +911,9 @@ namespace GEORGE.Server.Migrations
 
             modelBuilder.Entity("GEORGE.Shared.Models.OkuciaKategoria", b =>
                 {
-                    b.Property<int>("RowId")
+                    b.Property<Guid>("RowId")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("RowId"));
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<bool>("Aktywna")
                         .HasColumnType("bit");
@@ -927,8 +923,8 @@ namespace GEORGE.Server.Migrations
 
                     b.Property<string>("Nazwa")
                         .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
 
                     b.HasKey("RowId");
 
@@ -937,23 +933,21 @@ namespace GEORGE.Server.Migrations
 
             modelBuilder.Entity("GEORGE.Shared.Models.OkuciaProducent", b =>
                 {
-                    b.Property<int>("RowId")
+                    b.Property<Guid>("RowId")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("RowId"));
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("AdresWWW")
-                        .HasMaxLength(300)
-                        .HasColumnType("nvarchar(300)");
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
 
                     b.Property<bool>("Aktywny")
                         .HasColumnType("bit");
 
                     b.Property<string>("Nazwa")
                         .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("nvarchar(100)");
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.HasKey("RowId");
 
@@ -962,26 +956,24 @@ namespace GEORGE.Server.Migrations
 
             modelBuilder.Entity("GEORGE.Shared.Models.OkuciaSystem", b =>
                 {
-                    b.Property<int>("RowId")
+                    b.Property<Guid>("RowId")
                         .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("RowId"));
+                        .HasColumnType("uniqueidentifier");
 
                     b.Property<bool>("Aktywny")
                         .HasColumnType("bit");
 
                     b.Property<string>("Nazwa")
                         .IsRequired()
-                        .HasMaxLength(120)
-                        .HasColumnType("nvarchar(120)");
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
 
                     b.Property<string>("Opis")
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)");
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
 
-                    b.Property<int>("RowIdProducenta")
-                        .HasColumnType("int");
+                    b.Property<Guid>("RowIdProducenta")
+                        .HasColumnType("uniqueidentifier");
 
                     b.HasKey("RowId");
 
