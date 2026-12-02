@@ -4951,11 +4951,11 @@ namespace GEORGE.Client.Pages.Okna
         // CalculateOffsetPolygonKontur
         // ============================================================
         public async Task<List<ContourSegment>> CalculateOffsetPolygonKontur(
-            List<ContourSegment> segments,
-            float profileLeft,
-            float profileRight,
-            float profileTop,
-            float profileBottom)
+     List<ContourSegment> segments,
+     float profileLeft,
+     float profileRight,
+     float profileTop,
+     float profileBottom)
         {
             if (segments == null || segments.Count == 0)
                 return new List<ContourSegment>();
@@ -4963,11 +4963,13 @@ namespace GEORGE.Client.Pages.Okna
             const double EPS = 1e-6;
             const double TOLERANCJA = 0.01;
 
-            // ⭐ bbox z całego konturu (z próbkowaniem łuków)
+            // ⭐ NOWE: normalizacja orientacji do CCW PRZED offsetowaniem.
+            //    Dzięki temu normalna do środka to zawsze (-ty, tx) dla Line,
+            //    a wypukłość/wklęstość łuków jest jednoznaczna.
+            segments = EnsureCounterClockwise(segments);
+
+            // ⭐ bbox z całego konturu — używany TYLKO do etykiet (side)
             var (bboxMinX, bboxMaxX, bboxMinY, bboxMaxY) = ComputeContourBbox(segments);
-            var bboxCenter = new XPoint(
-                (bboxMinX + bboxMaxX) / 2.0,
-                (bboxMinY + bboxMaxY) / 2.0);
 
             bool isFullCircle = segments.All(s => s.Type == SegmentType.Arc);
 
@@ -4982,10 +4984,10 @@ namespace GEORGE.Client.Pages.Okna
                 double dy = seg.End.Y - seg.Start.Y;
                 double length = Math.Sqrt(dx * dx + dy * dy);
 
-                // ⭐ pomijaj tylko zerowej długości LINIE (nie łuki — pełne koło ma start≈end)
+                // pomijaj tylko zerowej długości LINIE (pełne koło ma start≈end)
                 if (seg.Type == SegmentType.Line && length < EPS) continue;
 
-                // ⭐ klasyfikacja pozycyjna — ta sama dla linii i łuków
+                // ⭐ klasyfikacja pozycyjna — tylko do etykiety i doboru profilu
                 string side = KlasyfikujSegmentPoPozycji(seg, bboxMinX, bboxMaxX, bboxMinY, bboxMaxY);
 
                 float offsetValue = side switch
@@ -5001,26 +5003,20 @@ namespace GEORGE.Client.Pages.Okna
                 {
                     double tx = dx / length;
                     double ty = dy / length;
-                    double nx = ty;
-                    double ny = -tx;
 
-                    var midpoint = new XPoint(
-                        (seg.Start.X + seg.End.X) / 2.0,
-                        (seg.Start.Y + seg.End.Y) / 2.0);
-
-                    var testA = new XPoint(midpoint.X + nx * offsetValue, midpoint.Y + ny * offsetValue);
-                    var testB = new XPoint(midpoint.X - nx * offsetValue, midpoint.Y - ny * offsetValue);
-
-                    double da = DistanceSquared(testA, bboxCenter);
-                    double db = DistanceSquared(testB, bboxCenter);
-                    double sign = da < db ? 1 : -1;
+                    // ⭐ dla konturu CCW normalna do ŚRODKA to (-ty, tx).
+                    //    offsetValue > 0 → do środka; offsetValue < 0 → na zewnątrz.
+                    //    Brak heurystyki bbox — eliminuje błąd na trójkącie i innych
+                    //    kształtach, gdzie środek bbox leży na krawędzi.
+                    double nx = -ty;
+                    double ny = tx;
 
                     var p1 = SnapPoint(new XPoint(
-                        seg.Start.X + nx * offsetValue * sign,
-                        seg.Start.Y + ny * offsetValue * sign));
+                        seg.Start.X + nx * offsetValue,
+                        seg.Start.Y + ny * offsetValue));
                     var p2 = SnapPoint(new XPoint(
-                        seg.End.X + nx * offsetValue * sign,
-                        seg.End.Y + ny * offsetValue * sign));
+                        seg.End.X + nx * offsetValue,
+                        seg.End.Y + ny * offsetValue));
 
                     offsetSegments.Add(new ContourSegment(p1, p2)
                     { Informacja = seg.Informacja ?? side });
@@ -5029,24 +5025,28 @@ namespace GEORGE.Client.Pages.Okna
                 {
                     var center = seg.Center.Value;
 
-                    // ⭐ wypukłość względem bboxCenter — ta sama reguła co sign-logic dla linii
-                    var arcMid = GetSegmentMidpoint(seg);
-                    var chordMid = new XPoint(
-                        (seg.Start.X + seg.End.X) / 2.0,
-                        (seg.Start.Y + seg.End.Y) / 2.0);
-
+                    // ⭐ wypukłość: dla CCW niezawodny test znaku iloczynu wektorowego
+                    //    (end-start) × (center-start).
+                    //    cross < 0 → środek po prawej od cięciwy → łuk wypukły (wybrzuszony na zewnątrz)
+                    //    cross > 0 → środek po lewej  → łuk wklęsły
                     bool isConvex;
                     if (isFullCircle)
+                    {
                         isConvex = true;
+                    }
                     else
-                        isConvex = DistanceSquared(arcMid, bboxCenter)
-                                 > DistanceSquared(chordMid, bboxCenter);
+                    {
+                        double cross = dx * (center.Y - seg.Start.Y)
+                                     - dy * (center.X - seg.Start.X);
+                        isConvex = cross < 0;
+                    }
 
                     string arcKey = $"{Math.Round(center.X, 3)}_{Math.Round(center.Y, 3)}_{Math.Round(seg.Radius, 3)}_{isConvex}";
 
                     if (!arcRadiusCache.ContainsKey(arcKey))
                     {
-                        // ⭐ wypukły → promień maleje; wklęsły → promień rośnie
+                        // wypukły → r - offset; wklęsły → r + offset
+                        // (działa też dla ujemnych offsetów przez znak offsetValue)
                         float signedRadius = isConvex
                             ? (float)(seg.Radius - offsetValue)
                             : (float)(seg.Radius + offsetValue);
@@ -5066,7 +5066,7 @@ namespace GEORGE.Client.Pages.Okna
                         center.X + newRadius * Math.Cos(endAngle),
                         center.Y + newRadius * Math.Sin(endAngle)));
 
-                    // ⭐ zachowaj oryginalne CCW (było `true` na sztywno)
+                    // zachowaj oryginalne CCW łuku
                     offsetSegments.Add(new ContourSegment(newStart, newEnd, center, newRadius, seg.CounterClockwise)
                     { Informacja = seg.Informacja ?? (isFullCircle ? "ARC_FULL_CIRCLE" : side) });
                 }
@@ -5082,6 +5082,8 @@ namespace GEORGE.Client.Pages.Okna
                 var current = offsetSegments[i];
                 var previous = offsetSegments[prevIndex];
 
+                // punkt odniesienia do wyboru właściwego przecięcia
+                // (bierzemy Start oryginalnego segmentu, żeby wybrać to po właściwej stronie)
                 XPoint refStart = segments[i].Start;
                 XPoint? intersection = null;
 
@@ -5117,7 +5119,6 @@ namespace GEORGE.Client.Pages.Okna
 
                     if (current.Type == SegmentType.Arc && current.Center.HasValue)
                     {
-                        // ⭐ current.CounterClockwise (nie `true`)
                         result.Add(new ContourSegment(
                             intersection.Value, current.End,
                             current.Center, current.Radius,
@@ -5132,14 +5133,22 @@ namespace GEORGE.Client.Pages.Okna
                 }
                 else
                 {
+                    // ⭐ POPRAWKA: brak przecięcia → zszyj przez punkt środkowy
+                    //    (analogicznie do wersji Skrzydlo; zapobiega dziurze i przesunięciu)
                     if (result.Count > 0)
-                        result[^1].End = current.Start;
-
+                    {
+                        var srodek = new XPoint(
+                            (result[^1].End.X + current.Start.X) / 2.0,
+                            (result[^1].End.Y + current.Start.Y) / 2.0);
+                        result[^1].End = srodek;
+                        current.Start = srodek;
+                    }
                     result.Add(current);
                 }
             }
 
             // ─────────────── normalizacja orientacji konturu (CCW) ───────────────
+            // (po offsetowaniu może się odwrócić np. przy offsetcie do środka większym niż połowa szerokości)
             if (result.Count > 0)
             {
                 double pole = 0;
@@ -5153,7 +5162,6 @@ namespace GEORGE.Client.Pages.Okna
 
                 if (pole < 0)
                 {
-                    // ⭐ odwrócenie z zachowaniem orientacji łuków
                     result.Reverse();
                     for (int i = 0; i < result.Count; i++)
                     {
@@ -5196,12 +5204,12 @@ namespace GEORGE.Client.Pages.Okna
         // CalculateOffsetPolygonKonturSkrzydlo
         // ============================================================
         public async Task<List<ContourSegment>> CalculateOffsetPolygonKonturSkrzydlo(
-        List<ContourSegment> segments,
-        float profileLeft,
-        float profileRight,
-        float profileTop,
-        float profileBottom,
-        bool elementLiniowy)
+         List<ContourSegment> segments,
+         float profileLeft,
+         float profileRight,
+         float profileTop,
+         float profileBottom,
+         bool elementLiniowy)
         {
             if (segments == null || segments.Count == 0)
                 return new List<ContourSegment>();
@@ -5261,11 +5269,13 @@ namespace GEORGE.Client.Pages.Okna
                 }
             }
 
-            // ⭐ bbox z całego konturu (z próbkowaniem łuków)
+            // ⭐ NOWE: normalizacja orientacji do CCW PRZED offsetowaniem.
+            //    Dzięki temu normalna do środka to zawsze (-ty, tx) dla Line,
+            //    a dla łuków wypukłość/wklęstość jest jednoznaczna.
+            segments = EnsureCounterClockwise(segments);
+
+            // ⭐ bbox z całego konturu (z próbkowaniem łuków) — używany TYLKO do etykiet
             var (bboxMinX, bboxMaxX, bboxMinY, bboxMaxY) = ComputeContourBbox(segments);
-            var bboxCenter = new XPoint(
-                (bboxMinX + bboxMaxX) / 2.0,
-                (bboxMinY + bboxMaxY) / 2.0);
 
             bool isFullCircle = segments.All(s => s.Type == SegmentType.Arc);
 
@@ -5282,7 +5292,7 @@ namespace GEORGE.Client.Pages.Okna
 
                 if (seg.Type == SegmentType.Line && length < EPS) continue;
 
-                // ⭐ klasyfikacja pozycyjna
+                // ⭐ klasyfikacja pozycyjna — wyłącznie do etykiety / doboru profilu
                 string side = KlasyfikujSegmentPoPozycji(seg, bboxMinX, bboxMaxX, bboxMinY, bboxMaxY);
 
                 float offsetValue = side switch
@@ -5298,30 +5308,20 @@ namespace GEORGE.Client.Pages.Okna
                 {
                     double tx = dx / length;
                     double ty = dy / length;
-                    double nx = ty;
-                    double ny = -tx;
 
-                    var midpoint = new XPoint(
-                        (seg.Start.X + seg.End.X) / 2.0,
-                        (seg.Start.Y + seg.End.Y) / 2.0);
-
-                    var testA = new XPoint(midpoint.X + nx * offsetValue, midpoint.Y + ny * offsetValue);
-                    var testB = new XPoint(midpoint.X - nx * offsetValue, midpoint.Y - ny * offsetValue);
-
-                    double da = DistanceSquared(testA, bboxCenter);
-                    double db = DistanceSquared(testB, bboxCenter);
-
-                    // ⭐ zachowany oryginalny sign-logic (obsługa ujemnych offsetów skrzydeł)
-                    double sign;
-                    if (offsetValue >= 0) sign = da < db ? 1 : -1;
-                    else sign = da < db ? -1 : 1;
+                    // ⭐ dla konturu CCW normalna do ŚRODKA to (-ty, tx).
+                    //    offsetValue > 0 → do środka; offsetValue < 0 → na zewnątrz.
+                    //    Brak heurystyki bbox — eliminuje błąd na trójkącie i innych
+                    //    kształtach, gdzie środek bbox leży na krawędzi.
+                    double nx = -ty;
+                    double ny = tx;
 
                     var p1 = SnapPoint(new XPoint(
-                        seg.Start.X + nx * offsetValue * sign,
-                        seg.Start.Y + ny * offsetValue * sign));
+                        seg.Start.X + nx * offsetValue,
+                        seg.Start.Y + ny * offsetValue));
                     var p2 = SnapPoint(new XPoint(
-                        seg.End.X + nx * offsetValue * sign,
-                        seg.End.Y + ny * offsetValue * sign));
+                        seg.End.X + nx * offsetValue,
+                        seg.End.Y + ny * offsetValue));
 
                     offsetSegments.Add(new ContourSegment(p1, p2)
                     { Informacja = seg.Informacja ?? side });
@@ -5330,24 +5330,32 @@ namespace GEORGE.Client.Pages.Okna
                 {
                     var center = seg.Center.Value;
 
-                    var arcMid = GetSegmentMidpoint(seg);
-                    var chordMid = new XPoint(
-                        (seg.Start.X + seg.End.X) / 2.0,
-                        (seg.Start.Y + seg.End.Y) / 2.0);
-
+                    // ⭐ wypukłość: dla CCW wystarczy geometria — łuk jest wypukły,
+                    //    gdy jego środek leży po tej samej stronie cięciwy co wnętrze konturu.
+                    //    Ponieważ kontur jest CCW, wnętrze jest po lewej stronie każdego
+                    //    segmentu. Dla łuku CCW środek jest po lewej od cięciwy → wklęsły;
+                    //    po prawej → wypukły. Używamy prostego testu znaku.
                     bool isConvex;
                     if (isFullCircle)
+                    {
                         isConvex = true;
+                    }
                     else
-                        isConvex = DistanceSquared(arcMid, bboxCenter)
-                                 > DistanceSquared(chordMid, bboxCenter);
+                    {
+                        // znak iloczynu wektorowego (end-start) × (center-start)
+                        double cross = dx * (center.Y - seg.Start.Y) - dy * (center.X - seg.Start.X);
+                        // dla CCW: cross > 0 → center po lewej → łuk wklęsły (od środka krzywizny)
+                        //          cross < 0 → center po prawej → łuk wypukły
+                        isConvex = cross < 0;
+                    }
 
                     string arcKey = $"{Math.Round(center.X, 3)}_{Math.Round(center.Y, 3)}_{Math.Round(seg.Radius, 3)}_{isConvex}";
 
                     if (!arcRadiusCache.ContainsKey(arcKey))
                     {
-                        // ⭐ wypukły → r - offset; wklęsły → r + offset
-                        //    (działa też dla ujemnych offsetów skrzydeł)
+                        // ⭐ wypukły → r - offset (offset dodatni zwęża łuk do środka konturu)
+                        //    wklęsły → r + offset
+                        //    Działa też dla ujemnych offsetów (offsetValue < 0).
                         float signedRadius = isConvex
                             ? (float)(seg.Radius - offsetValue)
                             : (float)(seg.Radius + offsetValue);
@@ -5367,7 +5375,7 @@ namespace GEORGE.Client.Pages.Okna
                         center.X + newRadius * Math.Cos(endAngle),
                         center.Y + newRadius * Math.Sin(endAngle)));
 
-                    // ⭐ zachowaj oryginalne CCW
+                    // ⭐ zachowaj oryginalne CCW łuku
                     offsetSegments.Add(new ContourSegment(newStart, newEnd, center, newRadius, seg.CounterClockwise)
                     { Informacja = seg.Informacja ?? (isFullCircle ? "ARC_FULL_CIRCLE" : side) });
                 }
@@ -5410,7 +5418,6 @@ namespace GEORGE.Client.Pages.Okna
 
                     if (current.Type == SegmentType.Arc && current.Center != null)
                     {
-                        // ⭐ current.CounterClockwise (nie `true`)
                         result.Add(new ContourSegment(intersection.Value, current.End,
                             current.Center, current.Radius,
                             current.CounterClockwise)
@@ -5437,6 +5444,7 @@ namespace GEORGE.Client.Pages.Okna
             }
 
             // ─────────────── normalizacja orientacji konturu (CCW) ───────────────
+            // (po offsetowaniu może się odwrócić np. przy offsetcie do środka większym niż połowa szerokości)
             if (result.Count > 0)
             {
                 double pole = 0;
@@ -5486,6 +5494,48 @@ namespace GEORGE.Client.Pages.Okna
 
             await Task.CompletedTask;
             return result;
+        }
+
+        /// <summary>
+        /// Normalizuje kontur do orientacji CCW (zgodnej z konwencją: wnętrze po lewej stronie).
+        /// Dla łuków odwraca również kierunek (CounterClockwise), aby zachować spójność geometryczną.
+        /// </summary>
+        private static List<ContourSegment> EnsureCounterClockwise(List<ContourSegment> segments)
+        {
+            if (segments == null || segments.Count == 0)
+                return segments ?? new List<ContourSegment>();
+
+            double pole = 0;
+            for (int i = 0; i < segments.Count; i++)
+            {
+                var c = segments[i];
+                var n = segments[(i + 1) % segments.Count];
+                pole += (c.Start.X * n.Start.Y) - (n.Start.X * c.Start.Y);
+            }
+            pole /= 2.0;
+
+            if (pole >= 0)
+                return segments;
+
+            var reversed = new List<ContourSegment>(segments.Count);
+            for (int i = segments.Count - 1; i >= 0; i--)
+            {
+                var seg = segments[i];
+                if (seg.Type == SegmentType.Arc && seg.Center.HasValue)
+                {
+                    reversed.Add(new ContourSegment(
+                        seg.End, seg.Start,
+                        seg.Center, seg.Radius,
+                        !seg.CounterClockwise)
+                    { Informacja = seg.Informacja });
+                }
+                else
+                {
+                    reversed.Add(new ContourSegment(seg.End, seg.Start)
+                    { Informacja = seg.Informacja });
+                }
+            }
+            return reversed;
         }
 
         /// <summary>

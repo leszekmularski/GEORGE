@@ -2,8 +2,10 @@
 @using GEORGE.Shared.Models
 @using GEORGE.Client.Services
 @using GEORGE.Shared.ViewModels
+@using System.ComponentModel.DataAnnotations
 @inject OkuciaService Okucia
 @inject NotificationService NotificationService
+@inject INotificationService _notice
 
 <PageTitle>Biblioteka okuć</PageTitle>
 
@@ -13,7 +15,10 @@
             <h2>Biblioteka okuć</h2>
             <div class="okucia-subtitle">Katalog producentów, systemów, kategorii i elementów okuć</div>
         </div>
-        <Button Type="primary" OnClick="OdswiezAsync" Loading="@_loading">Odśwież</Button>
+        <Space>
+            <Button Type="primary" OnClick="OtworzModalDodawania">Dodaj element</Button>
+            <Button OnClick="OdswiezAsync" Loading="@_loading">Odśwież</Button>
+        </Space>
     </div>
 
     @if (!string.IsNullOrWhiteSpace(_error))
@@ -123,6 +128,111 @@
     </div>
 </div>
 
+<Modal @bind-Visible="_modalDodawaniaWidoczny"
+       Title="Dodaj element okuć"
+       OnOk="ZapiszNowyElementAsync"
+       OkText="@("Zapisz")"
+       CancelText="@("Anuluj")"
+       ConfirmLoading="_zapisywanie"
+       Width="860">
+    @if (_formModel is not null)
+    {
+        <EditForm Model="_formModel" OnValidSubmit="ZapiszNowyElementAsync">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+
+            <div class="okucia-form-grid">
+                <div>
+                    <label>Producent *</label>
+                    <Select TItem="OkuciaProducentDto" TItemValue="Guid?"
+                            DataSource="@_producenci" @bind-Value="_formProducentId"
+                            LabelName="@nameof(OkuciaProducentDto.Nazwa)" ValueName="@nameof(OkuciaProducentDto.RowId)"
+                            AllowClear="true" Placeholder="Wybierz producenta"
+                            OnSelectedItemChanged="FormProducentZmieniony" />
+                </div>
+                <div>
+                    <label>System okuć *</label>
+                    <Select TItem="OkuciaSystemDto" TItemValue="Guid?"
+                            DataSource="@_formSystemy" @bind-Value="_formModel.RowIdSystemu"
+                            LabelName="@nameof(OkuciaSystemDto.Nazwa)" ValueName="@nameof(OkuciaSystemDto.RowId)"
+                            AllowClear="true" Placeholder="Wybierz system" />
+                </div>
+                <div>
+                    <label>Kategoria *</label>
+                    <Select TItem="OkuciaKategoriaDto" TItemValue="Guid?"
+                            DataSource="@_kategorie" @bind-Value="_formModel.RowIdKategorii"
+                            LabelName="@nameof(OkuciaKategoriaDto.Nazwa)" ValueName="@nameof(OkuciaKategoriaDto.RowId)"
+                            AllowClear="true" Placeholder="Wybierz kategorię" />
+                </div>
+                <div class="okucia-form-full">
+                    <label>Nazwa *</label>
+                    <Input @bind-Value="_formModel.Nazwa" />
+                </div>
+                <div>
+                    <label>Numer katalogowy</label>
+                    <Input @bind-Value="_formModel.NumerKatalogowy" />
+                </div>
+                <div>
+                    <label>Numer SAP</label>
+                    <Input @bind-Value="_formModel.NumerSAP" />
+                </div>
+                <div>
+                    <label>Źródło danych</label>
+                    <Input @bind-Value="_formModel.ZrodloDanych" />
+                </div>
+                <div>
+                    <label>Szerokość [mm]</label>
+                    <Microsoft.AspNetCore.Components.Forms.InputNumber @bind-Value="_formModel.Szerokosc" />
+                </div>
+                <div>
+                    <label>Wysokość [mm]</label>
+                    <Microsoft.AspNetCore.Components.Forms.InputNumber @bind-Value="_formModel.Wysokosc" />
+                </div>
+                <div>
+                    <label>Grubość [mm]</label>
+                    <Microsoft.AspNetCore.Components.Forms.InputNumber @bind-Value="_formModel.Grubosc" />
+                </div>
+                <div>
+                    <label>Punkt bazowy X [mm]</label>
+                    <Microsoft.AspNetCore.Components.Forms.InputNumber @bind-Value="_formModel.PunktBazowyX" />
+                </div>
+                <div>
+                    <label>Punkt bazowy Y [mm]</label>
+                    <Microsoft.AspNetCore.Components.Forms.InputNumber @bind-Value="_formModel.PunktBazowyY" />
+                </div>
+                <div class="okucia-form-full">
+                    <label>Opis</label>
+                    <InputTextArea @bind-Value="_formModel.Opis" Rows="3" />
+                </div>
+                <div class="okucia-form-full">
+                    <label>Plik PNG (podgląd)</label>
+                    <InputFile OnChange="e => _plikPng = e.File" accept="image/png" />
+                    @if (_plikPng is not null)
+                    {
+                        <small class="okucia-file-info">@_plikPng.Name (@FormatujRozmiar(_plikPng.Size))</small>
+                    }
+                </div>
+                <div class="okucia-form-full">
+                    <label>Plik SVG</label>
+                    <InputFile OnChange="e => _plikSvg = e.File" accept=".svg,image/svg+xml" />
+                    @if (_plikSvg is not null)
+                    {
+                        <small class="okucia-file-info">@_plikSvg.Name (@FormatujRozmiar(_plikSvg.Size))</small>
+                    }
+                </div>
+                <div class="okucia-form-full">
+                    <label>Plik DXF</label>
+                    <InputFile OnChange="e => _plikDxf = e.File" accept=".dxf" />
+                    @if (_plikDxf is not null)
+                    {
+                        <small class="okucia-file-info">@_plikDxf.Name (@FormatujRozmiar(_plikDxf.Size))</small>
+                    }
+                </div>
+            </div>
+        </EditForm>
+    }
+</Modal>
+
 <style>
     .okucia-page { padding: 18px; color: #243447; }
     .okucia-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; }
@@ -148,7 +258,17 @@
     .okucia-description { white-space:pre-wrap; margin:10px 0 18px; }
     .okucia-svg-preview { height:230px; border:1px solid #e5eaf1; border-radius:6px; display:flex; justify-content:center; align-items:center; margin:14px 0; }
     .okucia-svg-preview img { max-width:100%; max-height:100%; object-fit:contain; }
-    @@media(max-width:900px) { .okucia-filters { grid-template-columns:repeat(2,minmax(0,1fr)); } .okucia-content { grid-template-columns:1fr; } }
+
+    .okucia-form-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+    .okucia-form-grid label { display:block; font-size:12px; font-weight:600; margin-bottom:4px; color:#4a5568; }
+    .okucia-form-full { grid-column: 1 / -1; }
+    .okucia-file-info { display:block; margin-top:4px; font-size:11px; color:#2f855a; }
+
+    @@media(max-width:900px) {
+        .okucia-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+        .okucia-content { grid-template-columns:1fr; }
+        .okucia-form-grid { grid-template-columns:1fr; }
+    }
 </style>
 
 @code {
@@ -167,6 +287,16 @@
     private bool _loading;
     private string? _error;
 
+    // --- Modal dodawania ---
+    private bool _modalDodawaniaWidoczny;
+    private bool _zapisywanie;
+    private OkuciaElementFormModel? _formModel;
+    private List<OkuciaSystemDto> _formSystemy = new();
+    private Guid? _formProducentId;
+    private IBrowserFile? _plikPng;
+    private IBrowserFile? _plikSvg;
+    private IBrowserFile? _plikDxf;
+
     protected override async Task OnInitializedAsync() => await OdswiezAsync();
 
     private async Task OdswiezAsync()
@@ -178,7 +308,7 @@
             var t2 = Okucia.GetSystemyAsync();
             var t3 = Okucia.GetKategorieAsync();
 
-            await Task.WhenAll(t1, t2, t3); // Task (bez wyniku) — OK
+            await Task.WhenAll(t1, t2, t3);
 
             _producenci = await t1 ?? new();
             _systemy = await t2 ?? new();
@@ -224,4 +354,168 @@
 
     private void Wybierz(OkuciaElementDto element) => _selected = element;
     private static string Wymiar(decimal? value) => value?.ToString("0.##") ?? "—";
+
+    // ===== Modal dodawania =====
+    private async void OtworzModalDodawania()
+    {
+        _formModel = new OkuciaElementFormModel();
+        _formProducentId = _producentId;
+        _plikPng = _plikSvg = _plikDxf = null;
+        _error = null;
+
+        if (_systemId.HasValue)
+            _formModel.RowIdSystemu = _systemId;
+        if (_kategoriaId.HasValue)
+            _formModel.RowIdKategorii = _kategoriaId;
+
+        if (_formProducentId.HasValue)
+            await ZaladujSystemyFormAsync(_formProducentId.Value);
+        else
+            _formSystemy = new List<OkuciaSystemDto>();
+
+        _modalDodawaniaWidoczny = true;
+        StateHasChanged();
+    }
+
+    private async Task FormProducentZmieniony(OkuciaProducentDto? item)
+    {
+        _formProducentId = item?.RowId;
+        if (_formModel is not null)
+            _formModel.RowIdSystemu = null;
+
+        if (_formProducentId.HasValue)
+            await ZaladujSystemyFormAsync(_formProducentId.Value);
+        else
+            _formSystemy = new List<OkuciaSystemDto>();
+    }
+
+    private async Task ZaladujSystemyFormAsync(Guid producentId)
+    {
+        try { _formSystemy = await Okucia.GetSystemyAsync(producentId) ?? new(); }
+        catch (Exception ex) { _error = ex.Message; _formSystemy = new(); }
+    }
+
+    private async Task ZapiszNowyElementAsync()
+    {
+        if (_formModel is null) return;
+
+        if (_formModel.RowIdSystemu is null || _formModel.RowIdKategorii is null)
+        {
+            _error = "Wybierz system okuć i kategorię.";
+            return;
+        }
+
+        _zapisywanie = true;
+        _error = null;
+        try
+        {
+            // 1. Zapis danych elementu
+            var dto = new OkuciaElementSaveDto
+            {
+                RowIdSystemu = _formModel.RowIdSystemu.Value,
+                RowIdKategorii = _formModel.RowIdKategorii.Value,
+                Nazwa = _formModel.Nazwa,
+                NumerKatalogowy = _formModel.NumerKatalogowy,
+                NumerSAP = _formModel.NumerSAP,
+                Opis = _formModel.Opis,
+                Szerokosc = _formModel.Szerokosc,
+                Wysokosc = _formModel.Wysokosc,
+                Grubosc = _formModel.Grubosc,
+                PunktBazowyX = _formModel.PunktBazowyX,
+                PunktBazowyY = _formModel.PunktBazowyY,
+                ZrodloDanych = _formModel.ZrodloDanych,
+                Aktywny = true
+            };
+
+            var rowId = await Okucia.SaveElementAsync(dto);
+            if (rowId == Guid.Empty)
+                throw new InvalidOperationException("Serwer nie zwrócił identyfikatora nowego elementu.");
+
+            // 2. Upload plików (jeśli wybrano)
+            if (_plikPng is not null)
+                await UploadBrowserFileAsync(rowId, "png", _plikPng);
+            if (_plikSvg is not null)
+                await UploadBrowserFileAsync(rowId, "svg", _plikSvg);
+            if (_plikDxf is not null)
+                await UploadBrowserFileAsync(rowId, "dxf", _plikDxf);
+
+            // 3. Zamknięcie modala + odświeżenie
+            _modalDodawaniaWidoczny = false;
+            _plikPng = _plikSvg = _plikDxf = null;
+
+            // NotificationService – patrz sekcja 3 (dopasuj nazwę metody do swojego API)
+
+            _ = _notice.Info(new()
+            {
+                Message = $"Dodano element okuć.",
+                Description = $"Uwaga",
+                Placement = NotificationPlacement.BottomLeft,
+                Duration = 3
+            });
+
+            await WyszukajAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _zapisywanie = false;
+        }
+    }
+
+
+    private async Task UploadBrowserFileAsync(Guid rowId, string typ, IBrowserFile file)
+    {
+        // Limit bezpieczeństwa – np. 20 MB; dostosuj do potrzeb
+        const long maxBytes = 20 * 1024 * 1024;
+        await using var stream = file.OpenReadStream(maxBytes);
+        await Okucia.UploadPlikAsync(rowId, typ, stream, file.Name);
+    }
+
+    private static string FormatujRozmiar(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:0.#} KB";
+        return $"{bytes / (1024.0 * 1024.0):0.##} MB";
+    }
+
+    // ===== Model formularza =====
+    public class OkuciaElementFormModel
+    {
+        [Required(ErrorMessage = "Nazwa jest wymagana.")]
+        [MaxLength(250, ErrorMessage = "Nazwa może mieć max 250 znaków.")]
+        public string Nazwa { get; set; } = string.Empty;
+
+        [Required(ErrorMessage = "System jest wymagany.")]
+        public Guid? RowIdSystemu { get; set; }
+
+        [Required(ErrorMessage = "Kategoria jest wymagana.")]
+        public Guid? RowIdKategorii { get; set; }
+
+        [MaxLength(100)]
+        public string? NumerKatalogowy { get; set; }
+
+        [MaxLength(100)]
+        public string? NumerSAP { get; set; }
+
+        [MaxLength(2000)]
+        public string? Opis { get; set; }
+
+        [Range(0, double.MaxValue, ErrorMessage = "Wymiar nie może być ujemny.")]
+        public decimal? Szerokosc { get; set; }
+
+        [Range(0, double.MaxValue, ErrorMessage = "Wymiar nie może być ujemny.")]
+        public decimal? Wysokosc { get; set; }
+
+        [Range(0, double.MaxValue, ErrorMessage = "Wymiar nie może być ujemny.")]
+        public decimal? Grubosc { get; set; }
+
+        public decimal? PunktBazowyX { get; set; }
+        public decimal? PunktBazowyY { get; set; }
+
+        [MaxLength(1000)]
+        public string? ZrodloDanych { get; set; }
+    }
 }

@@ -3379,7 +3379,8 @@
 
             _logger.LogDebug("🔵 HandleZapis: ZmienWymiaryOknaRecznie");
             await ZmienWymiaryOknaRecznie(strukturaZmieniona: false);
-            //await ZmienWymiaryOknaRecznie(strukturaZmieniona: false);
+            await Task.Yield(); // Czekaj na zakończenie zmiany wymiarów
+            await ZmienWymiaryOknaRecznie(strukturaZmieniona: false);
             _logger.LogDebug("🔵 HandleZapis: OnlyRestrykcje");
             await OnlyRestrykcje();
 
@@ -5101,12 +5102,13 @@
 
                 // 1. Skaluj shapes + regiony + stany
                 await SkalujWszystkoWMiejscu(nowaSzer, nowaWys);
-
+                await Task.Yield();
                 // 2. Przytnij do nowego bboxa
                 OgraniczLinieDoGabarytuOkna(nowaSzer, nowaWys);
                 OgraniczRegionyDoGabarytuOkna(_regionsDualRama, nowaSzer, nowaWys);
+                await Task.Yield();
                 OgraniczRegionyDoGabarytuOkna(_regionsSkrzydlo, nowaSzer, nowaWys);
-
+                await Task.Yield();
                 // 3. ⭐ KRYTYCZNE: zaktualizuj cache — bez tego DRUGI zapis
                 //    użyje starych wymiarów jako bazy i podwójnie przeskaluje
                 _staraSzerokoscPrzedZmiana = nowaSzer;
