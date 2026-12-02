@@ -654,9 +654,9 @@
         line-height: 1.5;
     }
 
-    .sidebar-empty-info p {
-        margin: 4px 0;
-    }
+        .sidebar-empty-info p {
+            margin: 4px 0;
+        }
 
     /* ==================== SCROLLBARS ==================== */
     .wing-model-container::-webkit-scrollbar,
@@ -995,10 +995,10 @@
             <!-- ========== 2. SZYBY ========== -->
             <TabPane Tab="Szyby" Key="2">
                 <WyborSzyb SelectedSystemId="@SelectedSystemId"
-                               SelectedId="wybranyPakietSzybowyId"
-                               SelectedIdChanged="@(id => wybranyPakietSzybowyId = id)"
-                               OnSelected="@OnPakietSzybowySelected" />
-                </TabPane>
+                           SelectedId="wybranyPakietSzybowyId"
+                           SelectedIdChanged="@(id => wybranyPakietSzybowyId = id)"
+                           OnSelected="@OnPakietSzybowySelected" />
+            </TabPane>
 
             <!-- ========== 3. OKUCIA ========== -->
             <TabPane Tab="Okucia" Key="3">
@@ -3263,7 +3263,7 @@
     }
 
     private List<EditableProperty> ustawieniaOld = new();
-     private ConstWlasciwosciOkna? constWlasciwosciOknaOld = new ConstWlasciwosciOkna();
+    private ConstWlasciwosciOkna? constWlasciwosciOknaOld = new ConstWlasciwosciOkna();
 
     List<EditableProperty> GetEditableProperties()
     {
@@ -3307,7 +3307,7 @@
             .Select(p => p.DeepCopy())
             .ToList() ?? new List<EditableProperty>();
 
-        if(constWlasciwosciOkna != null)
+        if (constWlasciwosciOkna != null)
         {
             constWlasciwosciOknaOld = constWlasciwosciOkna.DeepCopy();
 
@@ -3370,7 +3370,7 @@
 
         try
         {
-            
+
             _czekajNaZmianeRozmiaru = true;
             _czekajNaZaladowanie = true;
 
@@ -3805,8 +3805,8 @@
                 * 0.90 = 10% marginesu.
                  */
 
-                                                double scaleX =
-                                                    CanvasWidth / shapesWidth;
+                double scaleX =
+                    CanvasWidth / shapesWidth;
 
                 double scaleY =
                     CanvasHeight / shapesHeight;
@@ -4292,7 +4292,7 @@
         // ═══════════════════════════════════════════════════════════
         if (WybranyPakietSzybowy != null || WybranyModel == null)
         {
-            if(relativeX < 0 || relativeY < 0 || relativeX > CanvasWidth || relativeY > CanvasHeight)
+            if (relativeX < 0 || relativeY < 0 || relativeX > CanvasWidth || relativeY > CanvasHeight)
             {
                 await _message.Warning("Pozycja kursora jest poza obszarem okna. Wybierz punkt wewnątrz okna.", 1.5);
                 return;
@@ -5435,6 +5435,7 @@
             foreach (var el in state.ElementyRamyRysowane)
                 SkalujKsztaltElementu(el, scaleX, scaleY);
     }
+    
     /// Przelicza ElementyRamyRysowane dla każdego stanu, używając istniejących regionów
     /// (zachowuje Id, nie generuje nowych regionów).
     ///
@@ -10622,7 +10623,7 @@
                         $"[{ksztalt.NrPozWModelu}]-" +
                         $"{ksztalt.IndeksElementu} " +
                         $"[{Math.Round(ksztalt.Kat, 1)}°/" +
-                        $"{ksztalt.DlogoscElementu}mm]";
+                        $"{Math.Round(ksztalt.DlogoscElementu, 1)}mm]";
                 }
                 else
                 {
@@ -10828,12 +10829,27 @@
         double maxX = punkty.Max(p => p.X);
         double maxY = punkty.Max(p => p.Y);
 
-        await RysujEtykieteSzyby(
-            cx: (minX + maxX) / 2,
-            cy: (minY + maxY) / 2,
-            szerModel: maxX - minX,
-            wysModel: maxY - minY,
-            pakiet: pakiet);
+        if (punkty.Count == 3)
+        {
+            // Oblicz centroid trójkąta
+            double centroidX = (punkty[0].X + punkty[1].X + punkty[2].X) / 3;
+            double centroidY = (punkty[0].Y + punkty[1].Y + punkty[2].Y) / 3;
+            await RysujEtykieteSzyby(
+                cx: centroidX,
+                cy: centroidY,
+                szerModel: maxX - minX,
+                wysModel: maxY - minY,
+                pakiet: pakiet);
+        }
+        else
+        {
+            await RysujEtykieteSzyby(
+                cx: (minX + maxX) / 2,
+                cy: (minY + maxY) / 2,
+                szerModel: maxX - minX,
+                wysModel: maxY - minY,
+                pakiet: pakiet);
+        }
     }
 
     private async Task RysujPunktyJakoSzybeContour(List<ContourSegment> segments, PakietSzybowy pakiet)
@@ -10866,20 +10882,44 @@
             await _context.SetLineWidthAsync(gruboscLinii);
             await _context.StrokeAsync();
 
+            // W metodzie RysujPunktyJakoSzybeContour dodaj warunek dla trójkąta
             var bbox = ObliczBboxSegmentow(segments);
 
-            await RysujEtykieteSzyby(
-                cx: bbox.X + bbox.Width / 2,
-                cy: bbox.Y + bbox.Height / 2,
-                szerModel: bbox.Width,
-                wysModel: bbox.Height,
-                pakiet: pakiet);
+            if (segments.Count == 3 && segments[0].Type == SegmentType.Line && segments[1].Type == SegmentType.Line && segments[2].Type == SegmentType.Line)
+            {
+                // Oblicz centroid trójkąta
+                var p1 = segments[0].Start;
+                var p2 = segments[1].Start;
+                var p3 = segments[2].Start;
+
+                double centroidX = (p1.X + p2.X + p3.X) / 3;
+                double centroidY = (p1.Y + p2.Y + p3.Y) / 3;
+
+                // Przesuń etykietę do centroidu
+                await RysujEtykieteSzyby(
+                    cx: centroidX,
+                    cy: centroidY,
+                    szerModel: bbox.Width,
+                    wysModel: bbox.Height,
+                    pakiet: pakiet);
+            }
+            else
+            {
+                // Dla innych kształtów użyj środka bbox
+                await RysujEtykieteSzyby(
+                    cx: bbox.X + bbox.Width / 2,
+                    cy: bbox.Y + bbox.Height / 2,
+                    szerModel: bbox.Width,
+                    wysModel: bbox.Height,
+                    pakiet: pakiet);
+            }
         }
         catch (Exception ex)
         {
             _logger.LogDebug($"⚠️ Błąd rysowania konturu szyby: {ex.Message}");
         }
     }
+
 
     /// Rysuje wyśrodkowaną etykietę pakietu szybowego:
     ///   • 3 linie (duży region):  etykieta / gabaryty / Ug
@@ -10950,7 +10990,7 @@
             await _context.SetFontAsync($"{wymiaryStr}px Consolas");
             await _context.FillTextAsync($"{szerTxt} × {wysTxt} mm", cx, cy + gap * 1.2);
 
-            
+
         }
         else
         {
@@ -10997,7 +11037,6 @@
 
         return (minX, minY, maxX - minX, maxY - minY);
     }
-
 
 
     private async Task DrawShapeWithVariableOffset(Canvas2DContext context, KsztaltElementu ksztalt, string textureUrl, bool calculate)

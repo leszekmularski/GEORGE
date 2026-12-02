@@ -834,6 +834,162 @@ namespace GEORGE.Server.Migrations
                     b.ToTable("Logowania");
                 });
 
+            modelBuilder.Entity("GEORGE.Shared.Models.OkuciaElement", b =>
+                {
+                    b.Property<int>("RowId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("RowId"));
+
+                    b.Property<bool>("Aktywny")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("DataDodania")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("Grubosc")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<string>("Nazwa")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("NumerKatalogowy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("NumerSAP")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Opis")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<decimal>("PunktBazowyX")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<decimal>("PunktBazowyY")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<int>("RowIdKategorii")
+                        .HasColumnType("int");
+
+                    b.Property<int>("RowIdSystemu")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SciezkaDXF")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("SciezkaPNG")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("SciezkaSVG")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<decimal>("Szerokosc")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<decimal>("Wysokosc")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<string>("ZrodloDanych")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.HasKey("RowId");
+
+                    b.HasIndex("RowIdKategorii");
+
+                    b.HasIndex("RowIdSystemu", "NumerKatalogowy");
+
+                    b.ToTable("OkuciaElementy");
+                });
+
+            modelBuilder.Entity("GEORGE.Shared.Models.OkuciaKategoria", b =>
+                {
+                    b.Property<int>("RowId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("RowId"));
+
+                    b.Property<bool>("Aktywna")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("Kolejnosc")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Nazwa")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("RowId");
+
+                    b.ToTable("OkuciaKategorie");
+                });
+
+            modelBuilder.Entity("GEORGE.Shared.Models.OkuciaProducent", b =>
+                {
+                    b.Property<int>("RowId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("RowId"));
+
+                    b.Property<string>("AdresWWW")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<bool>("Aktywny")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Nazwa")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("RowId");
+
+                    b.ToTable("OkuciaProducenci");
+                });
+
+            modelBuilder.Entity("GEORGE.Shared.Models.OkuciaSystem", b =>
+                {
+                    b.Property<int>("RowId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("RowId"));
+
+                    b.Property<bool>("Aktywny")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Nazwa")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("Opis")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("RowIdProducenta")
+                        .HasColumnType("int");
+
+                    b.HasKey("RowId");
+
+                    b.HasIndex("RowIdProducenta");
+
+                    b.ToTable("OkuciaSystemy");
+                });
+
             modelBuilder.Entity("GEORGE.Shared.Models.PakietSzybowy", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2000,6 +2156,36 @@ namespace GEORGE.Server.Migrations
                     b.ToTable("ZleceniaProdukcyjneZmianyStatusu");
                 });
 
+            modelBuilder.Entity("GEORGE.Shared.Models.OkuciaElement", b =>
+                {
+                    b.HasOne("GEORGE.Shared.Models.OkuciaKategoria", "Kategoria")
+                        .WithMany("Elementy")
+                        .HasForeignKey("RowIdKategorii")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("GEORGE.Shared.Models.OkuciaSystem", "System")
+                        .WithMany("Elementy")
+                        .HasForeignKey("RowIdSystemu")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Kategoria");
+
+                    b.Navigation("System");
+                });
+
+            modelBuilder.Entity("GEORGE.Shared.Models.OkuciaSystem", b =>
+                {
+                    b.HasOne("GEORGE.Shared.Models.OkuciaProducent", "Producent")
+                        .WithMany("Systemy")
+                        .HasForeignKey("RowIdProducenta")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Producent");
+                });
+
             modelBuilder.Entity("GEORGE.Shared.Models.WarstwaSzyby", b =>
                 {
                     b.HasOne("GEORGE.Shared.Models.PakietSzybowy", null)
@@ -2007,6 +2193,21 @@ namespace GEORGE.Server.Migrations
                         .HasForeignKey("PakietSzybowyId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("GEORGE.Shared.Models.OkuciaKategoria", b =>
+                {
+                    b.Navigation("Elementy");
+                });
+
+            modelBuilder.Entity("GEORGE.Shared.Models.OkuciaProducent", b =>
+                {
+                    b.Navigation("Systemy");
+                });
+
+            modelBuilder.Entity("GEORGE.Shared.Models.OkuciaSystem", b =>
+                {
+                    b.Navigation("Elementy");
                 });
 
             modelBuilder.Entity("GEORGE.Shared.Models.PakietSzybowy", b =>

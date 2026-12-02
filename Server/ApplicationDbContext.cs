@@ -38,8 +38,12 @@ namespace GEORGE.Server
         public DbSet<Drzwi> Drzwi => Set<Drzwi>(); //Wersja shared: 1.0.2.4 Wersja server: 1.1.3.5
         public DbSet<PakietSzybowy> PakietySzybowe { get; set; } //Wersja shared: 1.0.3.3 Wersja server: 1.1.4.9
         public DbSet<WarstwaSzyby> WarstwySzyby { get; set; } //Wersja shared: 1.0.3.4 Wersja server: 1.1.5.1
-
         public DbSet<KonfiguracjaKoloruOkna> KonfiguracjeKolorowOkien { get; set; } //Wersja shared: 1.0.3.5 Wersja server: 1.1.5.3
+
+        public DbSet<OkuciaProducent> OkuciaProducenci { get; set; } //Wersja shared: 1.0.3.6 Wersja server: 1.1.5.4
+        public DbSet<OkuciaSystem> OkuciaSystemy { get; set; } //Wersja shared: 1.0.3.6 Wersja server: 1.1.5.4
+        public DbSet<OkuciaKategoria> OkuciaKategorie { get; set; } //Wersja shared: 1.0.3.6 Wersja server: 1.1.5.4
+        public DbSet<OkuciaElement> OkuciaElementy { get; set; } //Wersja shared: 1.0.3.6 Wersja server: 1.1.5.4
 
         //***********************************************************************************************************************************************************************************************
 
@@ -233,6 +237,27 @@ namespace GEORGE.Server
             modelBuilder.Entity<KonfiguracjaKoloruOkna>()
             .HasIndex(k => k.RowId)
             .IsUnique(); // zakładamy jedną konfigurację na dany RowId
+
+            modelBuilder.Entity<OkuciaProducent>()
+            .HasMany(x => x.Systemy)
+            .WithOne(x => x.Producent)
+            .HasForeignKey(x => x.RowIdProducenta)
+            .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<OkuciaSystem>()
+                .HasMany(x => x.Elementy)
+                .WithOne(x => x.System)
+                .HasForeignKey(x => x.RowIdSystemu)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<OkuciaKategoria>()
+                .HasMany(x => x.Elementy)
+                .WithOne(x => x.Kategoria)
+                .HasForeignKey(x => x.RowIdKategorii)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<OkuciaElement>()
+                .HasIndex(x => new { x.RowIdSystemu, x.NumerKatalogowy });
         }
     }
 }
