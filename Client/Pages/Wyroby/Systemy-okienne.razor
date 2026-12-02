@@ -696,6 +696,31 @@
 
                                                     </button>
 
+                                                    <!-- 5. Okucia okien -->
+                                                    <button type="button"
+                                                            class="action-card action-info"
+                                                            @onclick="() => GoKonfiguratorOkucOkien(system.Id, system.RowId)"
+                                                            title="Konfigurator kolorów okien"
+                                                            disabled="@system.Wycofany_z_produkcji">
+
+                                                        <span class="action-icon">
+                                                            <i class="bi bi-grid-3x3-gap"></i>
+                                                        </span>
+
+                                                        <span class="action-content">
+                                                            <span class="action-title">
+                                                                Kolorystyka okien
+                                                            </span>
+
+                                                            <span class="action-description">
+                                                                Dodaj / Edytuj / Usuń kolor okna w systemie
+                                                            </span>
+                                                        </span>
+
+                                                        <i class="bi bi-chevron-right action-arrow"></i>
+
+                                                    </button>
+
                                                 </div>
 
                                             </div>
@@ -1105,6 +1130,11 @@
     {
         Navigation.NavigateTo($"/budowa-kolorow-okien/{rowId}");
     }
+    private void GoKonfiguratorOkucOkien(int systemId, Guid rowId)
+    {
+        Navigation.NavigateTo($"/BibliotekaOkuc/{rowId}");
+    }
+    
 
     // Zmienne uprawnień
     private bool boolOdczyt = false;

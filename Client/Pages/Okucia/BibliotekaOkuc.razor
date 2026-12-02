@@ -1,0 +1,227 @@
+@page "/BibliotekaOkuc/{rowIdSystemu}"
+@using GEORGE.Shared.Models
+@using GEORGE.Client.Services
+@using GEORGE.Shared.ViewModels
+@inject OkuciaService Okucia
+@inject NotificationService NotificationService
+
+<PageTitle>Biblioteka okuć</PageTitle>
+
+<div class="okucia-page">
+    <div class="okucia-header">
+        <div>
+            <h2>Biblioteka okuć</h2>
+            <div class="okucia-subtitle">Katalog producentów, systemów, kategorii i elementów okuć</div>
+        </div>
+        <Button Type="primary" OnClick="OdswiezAsync" Loading="@_loading">Odśwież</Button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <Alert Type="AlertType.Error" Message="@_error" ShowIcon="true" />
+    }
+
+    <div class="okucia-filters">
+        <div>
+            <label>Producent</label>
+            <Select TItem="OkuciaProducentDto" TItemValue="Guid?"
+                    DataSource="@_producenci" @bind-Value="_producentId"
+                    LabelName="@nameof(OkuciaProducentDto.Nazwa)" ValueName="@nameof(OkuciaProducentDto.RowId)"
+                    AllowClear="true" Placeholder="Wszyscy producenci" OnSelectedItemChanged="ProducentZmieniony" />
+        </div>
+        <div>
+            <label>System okuć</label>
+            <Select TItem="OkuciaSystemDto" TItemValue="Guid?"
+                    DataSource="@_systemy" @bind-Value="_systemId"
+                    LabelName="@nameof(OkuciaSystemDto.Nazwa)" ValueName="@nameof(OkuciaSystemDto.RowId)"
+                    AllowClear="true" Placeholder="Wszystkie systemy" OnSelectedItemChanged="SystemZmieniony" />
+        </div>
+        <div>
+            <label>Kategoria</label>
+            <Select TItem="OkuciaKategoriaDto" TItemValue="Guid?"
+                    DataSource="@_kategorie" @bind-Value="_kategoriaId"
+                    LabelName="@nameof(OkuciaKategoriaDto.Nazwa)" ValueName="@nameof(OkuciaKategoriaDto.RowId)"
+                    AllowClear="true" Placeholder="Wszystkie kategorie" OnSelectedItemChanged="KategoriaZmieniona" />
+        </div>
+        <div>
+            <label>Szukaj</label>
+            <Input @bind-Value="_fraza" Placeholder="Nazwa, numer katalogowy lub SAP" />
+        </div>
+        <div class="okucia-search-button">
+            <Button Type="primary" OnClick="WyszukajAsync">Szukaj</Button>
+        </div>
+    </div>
+
+    <div class="okucia-content">
+        <div class="okucia-list">
+            <div class="okucia-list-title">Elementy (@_elementy.Count)</div>
+            @if (_loading)
+            {
+                <Spin Tip="Ładowanie katalogu..." />
+            }
+            else if (_elementy.Count == 0)
+            {
+                <Empty Description=@("Brak elementów w katalogu.") />
+            }
+            else
+            {
+                @foreach (var element in _elementy)
+                {
+                    <div class="okucia-item @( _selected?.RowId == element.RowId ? "selected" : "" )"
+                         @onclick="() => Wybierz(element)">
+                        <div class="okucia-thumb">
+                            @if (!string.IsNullOrWhiteSpace(element.SciezkaPNG))
+                            {
+                                <img src="@Okucia.GetPodgladUrl(element.RowId, "png")" />
+                            }
+                            else
+                            {
+                                <span>SVG/DXF</span>
+                            }
+                        </div>
+                        <div class="okucia-item-data">
+                            <strong>@element.Nazwa</strong>
+                            <span>@(element.NumerKatalogowy ?? "Brak numeru katalogowego")</span>
+                            <small>@element.NazwaSystemu · @element.NazwaKategorii</small>
+                        </div>
+                    </div>
+                }
+            }
+        </div>
+
+        <div class="okucia-details">
+            @if (_selected is null)
+            {
+                <Empty Description=@("Wybierz element z listy, aby zobaczyć szczegóły.") />
+            }
+            else
+            {
+                <h3>@_selected.Nazwa</h3>
+                <div class="okucia-detail-grid">
+                    <div><b>Producent</b><span>@_selected.NazwaSystemu</span></div>
+                    <div><b>Kategoria</b><span>@_selected.NazwaKategorii</span></div>
+                    <div><b>Numer katalogowy</b><span>@(_selected.NumerKatalogowy ?? "—")</span></div>
+                    <div><b>Numer SAP</b><span>@(_selected.NumerSAP ?? "—")</span></div>
+                    <div><b>Szerokość</b><span>@Wymiar(_selected.Szerokosc) mm</span></div>
+                    <div><b>Wysokość</b><span>@Wymiar(_selected.Wysokosc) mm</span></div>
+                    <div><b>Grubość</b><span>@Wymiar(_selected.Grubosc) mm</span></div>
+                    <div><b>Punkt bazowy</b><span>@Wymiar(_selected.PunktBazowyX) / @Wymiar(_selected.PunktBazowyY) mm</span></div>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(_selected.Opis))
+                {
+                    <p class="okucia-description">@_selected.Opis</p>
+                }
+                @if (!string.IsNullOrWhiteSpace(_selected.SciezkaSVG))
+                {
+                    <div class="okucia-svg-preview">
+                        <img src="@Okucia.GetPodgladUrl(_selected.RowId, "svg")" />
+                    </div>
+                }
+                <small>Źródło danych: @(_selected.ZrodloDanych ?? "nie podano")</small>
+            }
+        </div>
+    </div>
+</div>
+
+<style>
+    .okucia-page { padding: 18px; color: #243447; }
+    .okucia-header { display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; }
+    .okucia-header h2 { margin:0; font-size:23px; }
+    .okucia-subtitle { color:#718096; font-size:13px; margin-top:4px; }
+    .okucia-filters { display:grid; grid-template-columns:repeat(4,minmax(160px,1fr)) auto; gap:12px; align-items:end; padding:14px; background:#f7f9fc; border:1px solid #e5eaf1; border-radius:8px; }
+    .okucia-filters label { display:block; font-size:12px; font-weight:600; margin-bottom:5px; }
+    .okucia-search-button { padding-bottom:1px; }
+    .okucia-content { display:grid; grid-template-columns:minmax(320px, .9fr) minmax(400px,1.1fr); gap:16px; margin-top:16px; min-height:420px; }
+    .okucia-list,.okucia-details { border:1px solid #e3e8ef; border-radius:8px; background:white; padding:14px; min-width:0; }
+    .okucia-list-title { font-weight:700; margin-bottom:10px; }
+    .okucia-item { display:flex; gap:12px; padding:10px; border:1px solid transparent; border-radius:6px; cursor:pointer; }
+    .okucia-item:hover { background:#f7f9fc; }
+    .okucia-item.selected { background:#edf5ff; border-color:#91caff; }
+    .okucia-thumb { width:64px; height:56px; flex:none; background:#f1f4f8; display:flex; align-items:center; justify-content:center; border-radius:5px; overflow:hidden; color:#718096; font-size:11px; }
+    .okucia-thumb img { width:100%; height:100%; object-fit:contain; }
+    .okucia-item-data { display:flex; flex-direction:column; gap:3px; min-width:0; }
+    .okucia-item-data span,.okucia-item-data small { color:#718096; font-size:12px; }
+    .okucia-detail-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:18px 0; }
+    .okucia-detail-grid div { display:flex; flex-direction:column; gap:3px; padding:9px; background:#f7f9fc; border-radius:5px; }
+    .okucia-detail-grid b { font-size:11px; color:#718096; }
+    .okucia-detail-grid span { font-size:13px; }
+    .okucia-description { white-space:pre-wrap; margin:10px 0 18px; }
+    .okucia-svg-preview { height:230px; border:1px solid #e5eaf1; border-radius:6px; display:flex; justify-content:center; align-items:center; margin:14px 0; }
+    .okucia-svg-preview img { max-width:100%; max-height:100%; object-fit:contain; }
+    @@media(max-width:900px) { .okucia-filters { grid-template-columns:repeat(2,minmax(0,1fr)); } .okucia-content { grid-template-columns:1fr; } }
+</style>
+
+@code {
+    [Parameter]
+    public Guid? RowIdSystemu { get; set; }
+
+    private List<OkuciaProducentDto> _producenci = new();
+    private List<OkuciaSystemDto> _systemy = new();
+    private List<OkuciaKategoriaDto> _kategorie = new();
+    private List<OkuciaElementDto> _elementy = new();
+    private OkuciaElementDto? _selected;
+    private Guid? _producentId;
+    private Guid? _systemId;
+    private Guid? _kategoriaId;
+    private string? _fraza;
+    private bool _loading;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync() => await OdswiezAsync();
+
+    private async Task OdswiezAsync()
+    {
+        _loading = true; _error = null;
+        try
+        {
+            var t1 = Okucia.GetProducenciAsync();
+            var t2 = Okucia.GetSystemyAsync();
+            var t3 = Okucia.GetKategorieAsync();
+
+            await Task.WhenAll(t1, t2, t3); // Task (bez wyniku) — OK
+
+            _producenci = await t1 ?? new();
+            _systemy = await t2 ?? new();
+            _kategorie = await t3 ?? new();
+
+            await WyszukajAsync();
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _loading = false; }
+    }
+
+    private async Task WyszukajAsync()
+    {
+        _loading = true; _error = null;
+        try
+        {
+            _elementy = await Okucia.GetElementyAsync(_systemId, _kategoriaId, _fraza);
+            if (_selected != null) _selected = _elementy.FirstOrDefault(x => x.RowId == _selected.RowId);
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _loading = false; }
+    }
+
+    private async Task ProducentZmieniony(OkuciaProducentDto? item)
+    {
+        _producentId = item?.RowId;
+        _systemy = await Okucia.GetSystemyAsync(_producentId);
+        _systemId = null;
+        await WyszukajAsync();
+    }
+
+    private async Task SystemZmieniony(OkuciaSystemDto? item)
+    {
+        _systemId = item?.RowId;
+        await WyszukajAsync();
+    }
+
+    private async Task KategoriaZmieniona(OkuciaKategoriaDto? item)
+    {
+        _kategoriaId = item?.RowId;
+        await WyszukajAsync();
+    }
+
+    private void Wybierz(OkuciaElementDto element) => _selected = element;
+    private static string Wymiar(decimal? value) => value?.ToString("0.##") ?? "—";
+}
