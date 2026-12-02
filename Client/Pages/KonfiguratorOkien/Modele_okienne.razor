@@ -1896,16 +1896,15 @@
        Visible="@_constWlasciwosciOkna"
        OnOk="@HandleZapis"
        OnCancel="@HandleWOCancel"
+       MaskClosable="false"
        Width="@("50%")"
        Centered="true"
        Maximizable="true">
 
-    <div @onkeydown="ObsluzKlawisz"
-         tabindex="0">
-
-        <ZmienWymiaryOkna Model="constWlasciwosciOkna" RowIdSystemu="Guid.Parse(SelectedSystemId ?? Guid.Empty.ToString())"
+    <div @onkeydown="ObsluzKlawisz" tabindex="0">
+        <ZmienWymiaryOkna Model="constWlasciwosciOkna"
+                          RowIdSystemu="Guid.Parse(SelectedSystemId ?? Guid.Empty.ToString())"
                           OnSave="PrzyjmijZmiany" />
-
     </div>
 
 </Modal>
@@ -2171,7 +2170,7 @@
         // Przeniesione tutaj - po załadowaniu systemów
         if (!string.IsNullOrEmpty(SelectedSystemId))
         {
-            
+
             _logger.LogDebug($"🔄 Ładuję modele dla systemu: {SelectedSystemId}");
 
             // Najpierw załaduj konfigurację systemu
@@ -3263,6 +3262,16 @@
         await PokazWlasciwosciOkna();
     }
 
+    private List<EditableProperty> ustawieniaOld = new();
+     private ConstWlasciwosciOkna? constWlasciwosciOknaOld = new ConstWlasciwosciOkna();
+
+    List<EditableProperty> GetEditableProperties()
+    {
+        if (constWlasciwosciOkna == null)
+            return new List<EditableProperty>();
+        return constWlasciwosciOkna.EditableProperties ?? new List<EditableProperty>();
+    }
+
     private async Task PokazWlasciwosciOkna()
     {
         // 2. ⭐ ZDEJMIJ KLASĘ z body — bez tego kursor zostaje "szklany"
@@ -3270,6 +3279,7 @@
 
         // 3. Resetuj kursory JS (czyści ewentualne SetCustomCursor z poprzedniego modelu)
         await JS.InvokeVoidAsync("ResetCursorGlobal");
+
         await Task.Yield();
 
         classShowWO = "show";
@@ -3288,8 +3298,20 @@
             if (constWlasciwosciOkna != null)
             {
                 constWlasciwosciOkna.EditableProperties = ShapeService.EditableProperties;
+
             }
 
+        }
+
+        ustawieniaOld = constWlasciwosciOkna?.EditableProperties?
+            .Select(p => p.DeepCopy())
+            .ToList() ?? new List<EditableProperty>();
+
+        if(constWlasciwosciOkna != null)
+        {
+            constWlasciwosciOknaOld = constWlasciwosciOkna.DeepCopy();
+
+            _logger.LogDebug($"📌 Zapisano stare ustawienia GuidKolorWewnetrzny: {constWlasciwosciOknaOld.GuidKolorWewnetrzny}");
         }
 
         _constWlasciwosciOkna = true;
@@ -3297,6 +3319,20 @@
 
     private async Task HandleWOCancel(MouseEventArgs e)
     {
+
+        if (constWlasciwosciOkna != null)
+        {
+            constWlasciwosciOkna = constWlasciwosciOknaOld;
+
+            if (constWlasciwosciOkna != null)
+            {
+                constWlasciwosciOkna.EditableProperties = ustawieniaOld
+                    .Select(p => p.DeepCopy())
+                    .ToList();
+            }
+
+            _logger.LogDebug($"📌 Przywrócono stare ustawienia GuidKolorWewnetrzny: {constWlasciwosciOkna.GuidKolorWewnetrzny}");
+        }
 
         _constWlasciwosciOkna = false;
 
@@ -3334,6 +3370,7 @@
 
         try
         {
+            
             _czekajNaZmianeRozmiaru = true;
             _czekajNaZaladowanie = true;
 
@@ -10508,7 +10545,7 @@
             // =========================================================
 
             var baseUrl = Navigation.BaseUri;
-            var imageUrl = $"{baseUrl}api/images/{constWlasciwosciOkna.GuidKolorWewnetrzny}";
+            var imageUrl = $"{baseUrl}{constWlasciwosciOkna.GuidKolorWewnetrzny}";
 
             _logger.LogDebug($"RenderFrame -> Przygotowano {ksztaltyDoRysowania.Count} elementów do rysowania. Adres tekstury: {imageUrl}",
                 ksztaltyDoRysowania.Count, imageUrl);

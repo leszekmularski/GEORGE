@@ -26,8 +26,8 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
 
         public string KolorZewnetrzny { get; set; } = "sosna.jpg";
         public string KolorWewnetrzny { get; set; } = "sosna.jpg";
-        public string GuidKolorZewnetrzny { get; set; } = "RAL9016.jpg"; // domyślny kolor zewnętrzny
-        public string GuidKolorWewnetrzny { get; set; } = "RAL9016.jpg"; // domyślny kolor wewnętrzny
+        public string GuidKolorZewnetrzny { get; set; } = "Images/RAL9016.jpg"; // domyślny kolor zewnętrzny
+        public string GuidKolorWewnetrzny { get; set; } = "Images/RAL9016.jpg"; // domyślny kolor wewnętrzny
         public string KolorUszczelkiSzyby { get; set; }
         public string TypSzyby { get; set; }
         public float GruboscPakietu { get; set; }
@@ -404,5 +404,63 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
                 UpdateEditableProperty(index, value);
             }
         }
+
+        public ConstWlasciwosciOkna DeepCopy()
+        {
+            return new ConstWlasciwosciOkna
+            {
+                IdZmiany = IdZmiany,
+
+                Wierzcholki = Wierzcholki?
+                    .Select(p => new XPoint(p.X, p.Y)).ToList(),
+
+                WierzcholkiWartosciNominalne = WierzcholkiWartosciNominalne?
+                    .Select(p => new XPoint(p.X, p.Y)).ToList(),
+
+                WierzcholkiInner = WierzcholkiInner?
+                    .Select(p => new XPoint(p.X, p.Y)).ToList(),
+
+                Kontur = Kontur?.ToList() ?? new(),
+                KonturInner = KonturInner?.ToList() ?? new(),
+                KonturSzyby = KonturSzyby?.ToList(),
+                KonturOkucia = KonturOkucia?.ToList(),
+
+                MVCKonfModelu = MVCKonfModelu,
+                WybranyModel = WybranyModel,
+
+                ListaKwadratow = ListaKwadratow?
+                    .ToList(),
+
+                Szerokosc = Szerokosc,
+                Wysokosc = Wysokosc,
+                HeightLeft = HeightLeft,
+                HeightRight = HeightRight,
+
+                EditableProperties = EditableProperties?
+                    .Select(p => p.DeepCopy())
+                    .ToList() ?? new(),
+
+                KolorZewnetrzny = KolorZewnetrzny,
+                KolorWewnetrzny = KolorWewnetrzny,
+                GuidKolorZewnetrzny = GuidKolorZewnetrzny,
+                GuidKolorWewnetrzny = GuidKolorWewnetrzny,
+
+                KolorUszczelkiSzyby = KolorUszczelkiSzyby,
+                TypSzyby = TypSzyby,
+                GruboscPakietu = GruboscPakietu,
+                WspolczynnikPrzepuszczalnosciCieplaSzyby =
+                    WspolczynnikPrzepuszczalnosciCieplaSzyby,
+                WspolczynnikPrzepuszczalnosciCieplaOkna =
+                    WspolczynnikPrzepuszczalnosciCieplaOkna,
+
+                TypKlamki = TypKlamki,
+                TypUszczelek = TypUszczelek,
+                TypOslonPrzeciwsłonecznych = TypOslonPrzeciwsłonecznych,
+                TypMontazu = TypMontazu,
+
+                Komunikaty = Komunikaty
+            };
+        }
+
     }
 }
