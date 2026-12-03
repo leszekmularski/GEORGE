@@ -24,19 +24,19 @@ public class KonfSystemController : ControllerBase
     [HttpGet("FIND_ROWID/{row_id}")]
     public async Task<ActionResult<List<KonfSystem>>> GetAllByRowId(string row_id)
     {
-        return await _context.KonfSystem.Where(x => x.RowId.ToString() == row_id).OrderBy(e => e.Nazwa).ToListAsync();
+        return await _context.KonfSystem.Where(x => x.RowId.ToString() == row_id).OrderBy(e => e.Typ).OrderBy(e => e.Nazwa).ToListAsync();
     }
 
     [HttpGet("FIND_ROWID_SYS/{row_id_sys}")]
     public async Task<ActionResult<List<KonfSystem>>> GetAllByRowIdSys(string row_id_sys)
     {
-        return await _context.KonfSystem.Where(x => x.RowIdSystem.ToString() == row_id_sys).OrderBy(e => e.Nazwa).ToListAsync();
+        return await _context.KonfSystem.Where(x => x.RowIdSystem.ToString() == row_id_sys).OrderBy(e => e.Typ).OrderBy(e => e.Nazwa).ToListAsync();
     }
 
     [HttpGet("FIND_ONLY_TRUE/{row_id_sys}")]
     public async Task<ActionResult<List<KonfSystem>>> GetAllByRowIdOnlyTrue(string row_id_sys)
     {
-        var retrunX = await _context.KonfSystem.Where(x => x.RowIdSystem.ToString() == row_id_sys && x.WidocznaNaLiscie).OrderBy(e => e.Nazwa).ToListAsync();
+        var retrunX = await _context.KonfSystem.Where(x => x.RowIdSystem.ToString() == row_id_sys && x.WidocznaNaLiscie).OrderBy(e => e.Typ).OrderBy(e => e.Nazwa).ToListAsync();
         return retrunX;
     }
 

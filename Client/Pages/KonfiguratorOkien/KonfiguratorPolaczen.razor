@@ -678,6 +678,17 @@
     {
         if (czekajNaZaladowanieDanychWszytkich) return;
 
+        var zaznaczoneKonfiguracje = KonfiguracjeSystemu
+        .Where(k => k.CzyWybrany)
+        .ToList();
+
+        if(zaznaczoneKonfiguracje.Count == 0)
+        {
+            Console.WriteLine("Nie wybrano żadnych konfiguracji systemu");
+            await _message.Error("Nie wybrano żadnych konfiguracji systemu. Wybierz z listy 🛠️ Powiązania elementów dla Modelu. Następnie kliknij ZAPISZ", 5);
+            return;
+        }
+
         if (PowiazanyModel == null && PowiazanyModelPierwszyZapis != null)
         {
             PowiazanyModel = PowiazanyModelPierwszyZapis;
@@ -705,11 +716,7 @@
             return;
         }
 
-        var zaznaczoneKonfiguracje = KonfiguracjeSystemu
-        .Where(k => k.CzyWybrany)
-        .ToList();
-
-        if (zaznaczoneKonfiguracje.Select(e => !e.CzyMozeBycFix).Any() && EdytowanyModel != null)
+        if (zaznaczoneKonfiguracje.Select(e => !e.CzyMozeBycFix && e.CzyWybrany).Any() && EdytowanyModel != null)
         {
             EdytowanyModel.ModelMozeMiecSzybe = false;
 
@@ -717,7 +724,7 @@
             {
                 Message = "Informacja!!",
                 Description = "Jeden lub więcej profili nie może mieć szyby",
-                Duration = 3
+                Duration = 4
             });
 
         }

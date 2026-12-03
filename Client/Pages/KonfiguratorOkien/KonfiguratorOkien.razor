@@ -1816,41 +1816,93 @@
         return true;
     };
 
-    window.applyKonfSystemValuesToGuides = function(values) {
+        window.applyKonfSystemValuesToGuides = function(values) {
         console.log("🎯 Aplikuję wartości z formularza do prowadnic SVG...");
+
+        if (!values) {
+            console.warn("applyKonfSystemValuesToGuides: brak obiektu values – pomijam");
+            return false;
+        }
+
         const map = {
-            "guide-line-vertical":               values.PionLewa,
-            "guide-line-verticalMax":            values.PionPrawa,
-            "guide-line-verticalOsSymetrii":     values.PionOsSymetrii,
-            "guide-line-verticalOdlSzyby":       values.PionOdSzybaOdZew,
-            "guide-line-verticalDodatkowa4":     values.PionDodatkowa4,
-            "guide-line-verticalDodatkowa5":     values.PionDodatkowa5,
-            "guide-line-horizontal":             values.PoziomDol,
-            "guide-line-horizontalMax":          values.PoziomGora,
-            "guide-line-horizontal-korpus":      values.PoziomKorpus,
-            "guide-line-horizontal-liniaSzklenia": values.PoziomLiniaSzkla,
-            "guide-line-horizontal-okucie":      values.PoziomLiniaOkucia,
-            "guide-line-horizontal-dormas":      values.PoziomOsDormas,
-            "guide-line-horizontal-OsSymetrii":  values.PoziomOsSymetrii,
-            "guide-line-horizontal-dodatkowa6":  values.PoziomDodatkowa6,
-            "guide-line-horizontal-dodatkowa7":  values.PoziomDodatkowa7
+            "guide-line-vertical":                  values.PionLewa,
+            "guide-line-verticalMax":               values.PionPrawa,
+            "guide-line-verticalOsSymetrii":        values.PionOsSymetrii,
+            "guide-line-verticalOdlSzyby":          values.PionOdSzybaOdZew,
+            "guide-line-verticalDodatkowa4":        values.PionDodatkowa4,
+            "guide-line-verticalDodatkowa5":        values.PionDodatkowa5,
+            "guide-line-horizontal":                values.PoziomDol,
+            "guide-line-horizontalMax":             values.PoziomGora,
+            "guide-line-horizontal-korpus":         values.PoziomKorpus,
+            "guide-line-horizontal-liniaSzklenia":  values.PoziomLiniaSzkla,
+            "guide-line-horizontal-okucie":         values.PoziomLiniaOkucia,
+            "guide-line-horizontal-dormas":         values.PoziomOsDormas,
+            "guide-line-horizontal-OsSymetrii":     values.PoziomOsSymetrii,
+            "guide-line-horizontal-dodatkowa6":     values.PoziomDodatkowa6,
+            "guide-line-horizontal-dodatkowa7":     values.PoziomDodatkowa7
         };
 
+        // 🔥 defensywnie – jeśli zmienne globalne nie istnieją, użyj tymczasowych obiektów
+        const vGuides = (typeof verticalGuides   === "object" && verticalGuides   !== null) ? verticalGuides   : {};
+        const hGuides = (typeof horizontalGuides === "object" && horizontalGuides !== null) ? horizontalGuides : {};
+
+        let applied = 0;
+        let skipped = 0;
+
         Object.entries(map).forEach(([id, val]) => {
+            // 🔥 pusty string i null/undefined traktujemy jako "brak wartości"
+            if (val === null || val === undefined || val === "") {
+                skipped++;
+                return;
+            }
+
             const line = document.getElementById(id);
-            if (!line || val == null) return;
-            if (id.includes("vertical")) {
-                line.setAttribute("x1", val);
-                line.setAttribute("x2", val);
-                verticalGuides[id] = val;
-            } else {
-                line.setAttribute("y1", val);
-                line.setAttribute("y2", val);
-                horizontalGuides[id] = val;
+            if (!line) {
+                skipped++;
+                return;
+            }
+
+            const numVal = Number(val);
+            if (Number.isNaN(numVal)) {
+                console.warn(`applyKonfSystemValuesToGuides: wartość dla "${id}" nie jest liczbą (${val}) – pomijam`);
+                skipped++;
+                return;
+            }
+
+            try {
+                if (id.includes("vertical")) {
+                    line.setAttribute("x1", numVal);
+                    line.setAttribute("x2", numVal);
+                    vGuides[id] = numVal;
+                } else {
+                    line.setAttribute("y1", numVal);
+                    line.setAttribute("y2", numVal);
+                    hGuides[id] = numVal;
+                }
+                applied++;
+            } catch (ex) {
+                console.warn(`applyKonfSystemValuesToGuides: błąd ustawiania "${id}":`, ex);
+                skipped++;
             }
         });
 
-        if (typeof updateGuideValues === "function") updateGuideValues();
+        // 🔥 jeśli nic nie znaleziono w DOM – prawdopodobnie zakładka jeszcze nie istnieje
+        if (applied === 0) {
+            console.warn("applyKonfSystemValuesToGuides: nie znaleziono żadnych prowadnic w DOM (zakładka jeszcze nie wyrenderowana?)");
+            return false;
+        }
+
+        console.log(`applyKonfSystemValuesToGuides: zastosowano ${applied}, pominięto ${skipped}`);
+
+        // 🔥 zabezpiecz updateGuideValues – wyjątek w JS nie może wywalić renderu Blazora
+        if (typeof updateGuideValues === "function") {
+            try {
+                updateGuideValues();
+            } catch (ex) {
+                console.error("applyKonfSystemValuesToGuides: błąd w updateGuideValues:", ex);
+            }
+        }
+
         return true;
     };
 
@@ -2412,6 +2464,17 @@
              style="background: #f8f9fa; border: 1px solid #e9ecef;
             flex-wrap: nowrap; overflow-x: auto;">
 
+            <div class="d-flex align-items-center gap-1" style="flex-shrink: 0;">
+                <label class="form-label">Typ profilu</label>
+                <Select Mode="SelectMode.Default"
+                        DataSource="@_typ"
+                        Style="min-width:125px"
+                        @bind-Value="@konfSystem.Typ"
+                        LabelName="@nameof(Typ.Nazwa)"
+                        ValueName="@nameof(Typ.Nazwa)"
+                        Class="form-select">
+                </Select>
+            </div>
             <!-- 🔹 Akcje (lewa strona) -->
             <div class="d-flex align-items-center gap-1" style="flex-shrink: 0;">
 
@@ -2456,7 +2519,7 @@
 
             <!-- 🔹 Tytuł + podpowiedź obrazkowa (prawa strona) -->
             <div class="d-flex align-items-center gap-2 ms-auto" style="flex-shrink: 0;">
-                <span class="dxf-toolbar-title">Prawidłowa pozycja profilu pobranego z DXF</span>
+                <span class="dxf-toolbar-title" style="font-size:12px">Prawidłowa pozycja <br />profilu pobranego z DXF</span>
 
                 @if (GetObrazkiDlaTypu(konfSystem.Typ).Count > 0)
                 {

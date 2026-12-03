@@ -18,7 +18,7 @@ public class KonfModeleController : ControllerBase
     [HttpGet]
     public async Task<ActionResult<List<KonfModele>>> Get()
     {
-        return await _context.KonfModele.ToListAsync();
+        return await _context.KonfModele.OrderBy(e => e.Typ).OrderBy(e => e.NazwaKonfiguracji).ToListAsync();
     }
 
     [HttpGet("{id}")]
@@ -31,13 +31,13 @@ public class KonfModeleController : ControllerBase
     [HttpGet("FIND_ONLY_ELEMENT/{row_id_elementu}")]
     public async Task<ActionResult<List<KonfModele>>> GetAllByRowIdOnlyElement(string row_id_elementu)
     {
-        return await _context.KonfModele.Where(x => x.RowId.ToString() == row_id_elementu).OrderBy(e => e.NazwaKonfiguracji).ToListAsync();
+        return await _context.KonfModele.Where(x => x.RowId.ToString() == row_id_elementu).OrderBy(e => e.Typ).OrderBy(e => e.NazwaKonfiguracji).ToListAsync();
     }
 
     [HttpGet("FIND_ONLY_TRUE/{row_id_sys}")]
     public async Task<ActionResult<List<KonfModele>>> GetAllByRowIdOnlyTrue(string row_id_sys)
     {
-        return await _context.KonfModele.Where(x => x.RowIdSystem.ToString() == row_id_sys && x.WidocznaNaLiscie).OrderBy(e => e.NazwaKonfiguracji).ToListAsync();
+        return await _context.KonfModele.Where(x => x.RowIdSystem.ToString() == row_id_sys && x.WidocznaNaLiscie).OrderBy(e => e.Typ).OrderBy(e => e.NazwaKonfiguracji).ToListAsync();
     }
 
     [HttpPost]
