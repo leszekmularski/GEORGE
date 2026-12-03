@@ -17,7 +17,6 @@
 @using SixLabors.ImageSharp.Processing;
 @using SixLabors.ImageSharp.Drawing;
 
-
 <style>
     .image-select {
         width: 200px;
@@ -40,14 +39,15 @@
 
 <script>
     window.PrzewinDoElementu = (element) => {
-        if (element) {
-            element.scrollIntoView({
-                behavior: 'smooth',
-                block: 'start'
-            });
-        }
+        if (!element) return;
+        const offset = 80; // wysokość navbara - dopasuj do swojej
+        const top = element.getBoundingClientRect().top + window.pageYOffset - offset;
+        window.scrollTo({ top: top, behavior: 'smooth' });
     };
 
+    window.PrzewinNaGore = () => {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
 </script>
 
 <div @ref="goraStronyRef"></div>
@@ -153,8 +153,6 @@
         <p class="text-muted">Brak zapisanych modeli.</p>
     }
 
-    <div @ref="edytowanyModelRef"></div>
-
     @if (EdytowanyModel != null)
     {
         <EditForm Model="EdytowanyModel" OnValidSubmit="Zapisz">
@@ -163,7 +161,8 @@
             <div class="row">
                 <!-- LEWA KOLUMNA: Parametry modelu -->
                 <div class="col-md-7">
-                    <div class="card mb-3">
+                    <!-- 🔥 @ref przeniesiony tutaj - nagłówek "Dodaj Nowy Model / Edytuj Model" -->
+                    <div class="card mb-3" @ref="edytowanyModelRef">
                         <div class="card-header bg-primary text-white">
                             <h5 class="mb-0">
                                 <i class="fas fa-info-circle me-2"></i>
@@ -394,6 +393,14 @@
                                     Model widoczny na liście wyboru
                                 </label>
                             </div>
+                            <div class="form-check form-switch mb-3">
+                                <input class="form-check-input" type="checkbox"
+                                       @bind="EdytowanyModel.ModelMozeMiecSzybe"
+                                       id="szyba">
+                                <label class="form-check-label small" for="szyba">
+                                    Model może mieć szybę
+                                </label>
+                            </div>
 
                             <label class="form-label small">Uwagi:</label>
                             <InputText class="form-control form-control-sm" @bind-Value="EdytowanyModel.Uwagi" />
@@ -424,11 +431,16 @@
 <br />
 
 @code {
+
     [Parameter]
     public string? SelectedSystemId { get; set; }
 
     private ElementReference edytowanyModelRef;
     private ElementReference goraStronyRef;
+    private ElementReference nazwaInputRef;
+
+    // 🔥 flaga: przewiń do formularza po najbliższym renderze
+    private bool przewinDoModelu = false;
 
     private bool PokazTylkoPowiazane = false;
 
@@ -463,6 +475,26 @@
         czekajNaZaladowanieDanych = false;
     }
 
+    // 🔥 Przewijanie realizujemy dopiero po wyrenderowaniu DOM
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (przewinDoModelu && EdytowanyModel != null)
+        {
+            przewinDoModelu = false;
+
+            // mała chwila, żeby layout się ustabilizował po animacji smooth
+            await Task.Delay(50);
+            await PrzewinDoElementu(edytowanyModelRef);
+
+            // opcjonalny focus w polu "Nazwa konfiguracji"
+            try
+            {
+                await nazwaInputRef.FocusAsync();
+            }
+            catch { /* pole może jeszcze nie istnieć - ignorujemy */ }
+        }
+    }
+
     private async Task ToggleWybrany(KonfSystem konf)
     {
         konf.CzyWybrany = !konf.CzyWybrany;
@@ -472,6 +504,9 @@
     private async Task ToggleWybrany(KonfSystem konf, ChangeEventArgs e)
     {
         konf.CzyWybrany = (bool)e.Value;
+
+        if (!konf.CzyMozeBycFix && EdytowanyModel != null) EdytowanyModel.ModelMozeMiecSzybe = false;
+
         await OnChangeCzyWybrany(konf.CzyWybrany, konf);
     }
 
@@ -489,19 +524,12 @@
             return;
         }
 
-        // Możesz dodać dalszą logikę, np. przekierowanie do szczegółów systemu
         PowiazanyModel = null;
 
         KonfiguracjeSystemu = await Http.GetFromJsonAsync<List<KonfSystem>>($"api/konfsystem/FIND_ROWID_SYS/{SelectedSystemId}");
 
         ListaModeli = await Http.GetFromJsonAsync<List<KonfModele>>("api/konfmodele/");
-
     }
-
-    // private void TogglePowiazane()
-    // {
-    //     PokazTylkoPowiazane = !PokazTylkoPowiazane;
-    // }
 
     string WybralesElement = "";
 
@@ -543,12 +571,11 @@
                     SelectedImage4 = ImageOptions4.FirstOrDefault(x => x.Value == powiazanyModel[3].Trim()) ?? new ImageOption();
 
                     Console.WriteLine($"EdytowanyModel.PolaczenieNaroza: {EdytowanyModel.PolaczenieNaroza}");
-
                 }
             }
         }
 
-        StateHasChanged(); // Wymusza odświeżenie UI
+        StateHasChanged();
     }
 
     bool czekajNaZaladowanieDanychWszytkich = false;
@@ -576,18 +603,16 @@
 
         PowiazanyModel = null;
 
-        StateHasChanged(); // Wymusza odświeżenie UI
-
+        StateHasChanged();
 
         czekajNaZaladowanieDanychWszytkich = false;
-
     }
 
     private string RysunekToBase64(byte[]? imageData)
     {
         if (imageData == null || imageData.Length == 0)
         {
-            return "data:image/png;base64,"; // Zapobiega błędom
+            return "data:image/png;base64,";
         }
 
         return $"data:image/png;base64,{Convert.ToBase64String(imageData)}";
@@ -601,6 +626,9 @@
 
         if (!string.IsNullOrEmpty(SelectedSystemId))
             KonfiguracjeSystemu = await Http.GetFromJsonAsync<List<KonfSystem>>($"api/konfsystem/FIND_ROWID_SYS/{SelectedSystemId}");
+
+        // 🔥 zamiast Task.Delay - flaga, przewiniemy w OnAfterRenderAsync
+        przewinDoModelu = true;
     }
 
     bool czekajNaZaladowanieDanychEdycji = false;
@@ -608,9 +636,10 @@
     {
         czekajNaZaladowanieDanychEdycji = true;
         await Edytuj(model.Id, model.RowId.ToString(), model.NazwaKonfiguracji);
-        await Task.Delay(50);
-        await PrzewinDoElementu(edytowanyModelRef);
         czekajNaZaladowanieDanychEdycji = false;
+
+        // 🔥 flaga - przewiniemy dopiero jak formularz będzie w DOM
+        przewinDoModelu = true;
     }
 
     private async Task Edytuj(int id, string rowId, string nazwaWybaranego)
@@ -623,10 +652,8 @@
             await PokazPowiazane(rowId, nazwaWybaranego, true);
             Console.WriteLine($"----------> EdytowanyModel: {EdytowanyModel.NazwaKonfiguracji}");
         }
-
     }
 
-    // Funkcja przewijania do elementu
     private async Task PrzewinDoElementu(ElementReference element)
     {
         try
@@ -643,12 +670,6 @@
     {
         Console.WriteLine($"Dla konfiguracji {konf.Nazwa}: checked = {checkedValue} konf.RowIdSystem: {konf.RowIdSystem}");
         await Task.CompletedTask;
-        // if(PowiazanyModelPierwszyZapis == null)
-        // {
-        //     PowiazanyModelPierwszyZapis = await Http.GetFromJsonAsync<MVCKonfModele>($"api/konfmodeleelementy/powiazaniajuzzaznaczone/{konf.RowIdSystem}");
-        //     Console.WriteLine($"Pobrałem dane do PowiazanyModelPierwszyZapis");
-        // }
-        // Tutaj masz dostęp do pełnego obiektu "konf"
     }
 
     private bool czakajAzZmienie = false;
@@ -687,6 +708,19 @@
         var zaznaczoneKonfiguracje = KonfiguracjeSystemu
         .Where(k => k.CzyWybrany)
         .ToList();
+
+        if (zaznaczoneKonfiguracje.Select(e => !e.CzyMozeBycFix).Any() && EdytowanyModel != null)
+        {
+            EdytowanyModel.ModelMozeMiecSzybe = false;
+
+            _ = _notice.Info(new()
+            {
+                Message = "Informacja!!",
+                Description = "Jeden lub więcej profili nie może mieć szyby",
+                Duration = 3
+            });
+
+        }
 
         Console.WriteLine($"EdytowanyModel.RowId: {EdytowanyModel.RowId}");
 
@@ -806,10 +840,8 @@
             }
         }
 
-        // Pobieramy istniejące powiązania dla modelu
         var existingLinks = await Http.GetFromJsonAsync<List<KonfModeleElementy>>($"api/konfmodeleelementy/powiazania/{EdytowanyModel.RowId.ToString()}");
 
-        // Lista do zapisania
         List<KonfModeleElementy> nowePowiazania = new();
 
         if (PowiazanyModel != null)
@@ -828,13 +860,13 @@
                     Duration = 5
                 });
             }
-        }
+          }
 
         foreach (var konf in zaznaczoneKonfiguracje)
         {
-            // Sprawdzamy, czy już istnieje w bazie
             if (!existingLinks.Any(x => x.RowIdElement == konf.RowId))
             {
+
                 nowePowiazania.Add(new KonfModeleElementy
                 {
                     RowId = Guid.NewGuid(),
@@ -850,7 +882,6 @@
             Console.WriteLine($"EdytowanyModel dodano nowe powiązanie dla - {konf.Nazwa}");
         }
 
-        // Usuwamy powiązania, które użytkownik odznaczył
         var usunPowiazania = existingLinks?
         .Where(x => !KonfiguracjeSystemu.Any(k => k.CzyWybrany && k.RowId == x.RowIdElement))
         .Select(x => x.Id)
@@ -862,46 +893,49 @@
             Console.WriteLine($"EdytowanyModel - Usunięto powiązania o ID: {string.Join(", ", usunPowiazania)}");
         }
 
-        // Wysyłamy nowo dodane powiązania do API
         if (nowePowiazania.Count > 0)
         {
             await Http.PostAsJsonAsync($"api/konfmodeleelementy/powiazania", nowePowiazania);
             Console.WriteLine($"EdytowanyModel - Dodano nowe powiązania ilość wybranych: {nowePowiazania.Count}");
         }
 
-        // Odświeżenie listy modeli
         ListaModeli = await Http.GetFromJsonAsync<List<KonfModele>>(apiUrl);
 
         czakajAzZmienie = false;
 
         _message.Info("Dane w modelu zaktualizowano!", 3);
 
-       // await Edytuj(EdytowanyModel.Id, EdytowanyModel.RowId.ToString(), EdytowanyModel.NazwaKonfiguracji);
-
         PowiazanyModelPierwszyZapis = null;
 
         EdytowanyModel = null;
 
-        // Po zapisie przewiń na górę strony
+        // 🔥 Przewiń na górę po zapisie (formularz zniknął, więc idziemy na górę strony)
         await Task.Delay(100);
-        await PrzewinDoElementu(goraStronyRef);
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("PrzewinNaGore");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Błąd przewijania na górę: {ex.Message}");
+        }
     }
 
     private byte[] ResizeImage(byte[] imageData, int width, int height)
     {
         using var inputStream = new MemoryStream(imageData);
-        using var image = SixLabors.ImageSharp.Image.Load<Rgba32>(inputStream); // 🔹 wymuszamy RGBA
+        using var image = SixLabors.ImageSharp.Image.Load<Rgba32>(inputStream);
 
         image.Mutate(x => x.Resize(new ResizeOptions
         {
             Size = new Size(width, height),
-            Mode = ResizeMode.Max // proporcjonalne skalowanie
+            Mode = ResizeMode.Max
         }));
 
         using var outputStream = new MemoryStream();
         image.SaveAsPng(outputStream, new SixLabors.ImageSharp.Formats.Png.PngEncoder
         {
-            ColorType = SixLabors.ImageSharp.Formats.Png.PngColorType.RgbWithAlpha // 🔹 wymuszamy alfa
+            ColorType = SixLabors.ImageSharp.Formats.Png.PngColorType.RgbWithAlpha
         });
 
         return outputStream.ToArray();
@@ -909,11 +943,8 @@
 
     private async Task Usun(int id)
     {
-
         await OpenModal("Potwierdzenie usunięcia", "Czy na pewno chcesz usunąć ten element?");
 
-
-        // Jeśli użytkownik potwierdził
         if (pytanieOK)
         {
             try
@@ -934,22 +965,10 @@
         EdytowanyModel = null;
     }
 
-    // private async Task WczytajRysunek(InputFileChangeEventArgs e)
-    // {
-    //     var file = e.File;
-    //     if (file != null)
-    //     {
-    //         var buffer = new byte[file.Size];
-    //         await file.OpenReadStream().ReadAsync(buffer);
-    //         EdytowanyModel.Rysunek = buffer;
-    //     }
-    // }
-
     private async Task GoBack()
     {
         await JSRuntime.InvokeVoidAsync("history.back");
     }
-
 
     private bool boolOdczyt = false;
     private bool boolZmiana = false;
@@ -967,7 +986,6 @@
 
         if (string.IsNullOrEmpty(user))
         {
-            //NavigationManager.NavigateTo($"", true);
             return;
         }
 
@@ -1024,7 +1042,6 @@
     new Typ("Listwa przyszybowa"),
     };
 
-    // Lista dostępnych opcji
     private List<ImageOption> ImageOptions1 = new()
     {
     new ImageOption { Name = "Nie wybrano", Value = "0-T0", ImageUrl = "images/GL_0_NULL.png" },
@@ -1070,7 +1087,6 @@
 
     protected override void OnInitialized()
     {
-        // Domyślnie pierwsze obrazki z listy
         SelectedImage1 = ImageOptions1.First();
         SelectedImage2 = ImageOptions2.First();
         SelectedImage3 = ImageOptions3.First();
@@ -1099,10 +1115,9 @@
     private ImageOption GetNextImage(ImageOption currentImage, List<ImageOption> options)
     {
         int currentIndex = options.IndexOf(currentImage);
-        int nextIndex = (currentIndex + 1) % options.Count; // Przechodzenie w kółko
+        int nextIndex = (currentIndex + 1) % options.Count;
         return options[nextIndex];
     }
-
 
     private async Task OpenModal(string _title, string _contentText)
     {
@@ -1147,7 +1162,6 @@
             return Task.CompletedTask;
         };
 
-        // Czekaj na zakończenie działania modalu
         await modalCompletionSource.Task;
     }
 
@@ -1157,5 +1171,4 @@
         public string? Value { get; set; }
         public string? ImageUrl { get; set; }
     }
-
 }

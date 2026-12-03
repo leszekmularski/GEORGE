@@ -208,13 +208,29 @@ namespace GEORGE.Client.Pages.Okna
                         else
                         {
                             // ⭐ NOWA LINIA — offset też dla konturu z łukami
-                            punktyZLukami = await CalculateOffsetPolygonKonturSkrzydlo(
-                                konturBase,
-                                (float)offsety.OffsetLeft,
-                                (float)offsety.OffsetRight,
-                                (float)offsety.OffsetTop,
-                                (float)offsety.OffsetBottom,
-                                elementLiniowy: false);
+                            if (konturBase != null && konturBase.Count == 3)
+                            {
+                                punktyZLukami = await CalculateOffsetPolygonKonturSkrzydloTrojkat(
+                                 konturBase,
+                                 (float)offsety.OffsetLeft,
+                                 (float)offsety.OffsetRight,
+                                 (float)offsety.OffsetTop,
+                                 (float)offsety.OffsetBottom,
+                                 elementLiniowy: false);
+                            }
+                            else
+                            {
+
+                                punktyZLukami = await CalculateOffsetPolygonKonturSkrzydloAll(
+                                 konturBase,
+                                 (float)offsety.OffsetLeft,
+                                 (float)offsety.OffsetRight,
+                                 (float)offsety.OffsetTop,
+                                 (float)offsety.OffsetBottom,
+                                 elementLiniowy: false);
+
+                            }
+         
                         }
 
                         // punktyZLukami = konturBase;
@@ -580,27 +596,49 @@ namespace GEORGE.Client.Pages.Okna
                 wewnetrznyKontur = await CalculateOffsetPolygon(
                     przeskalowanePunkty, profileLeft, profileRight, profileTop, profileBottom);
 
-                wewnetrznyKonturZLukami = await CalculateOffsetPolygonKontur(
+                if(przeskalowanePunktyZLukami != null && przeskalowanePunktyZLukami.Count == 3)
+                {
+                    wewnetrznyKonturZLukami = await CalculateOffsetPolygonKonturTrojkat(
                     przeskalowanePunktyZLukami, profileLeft, profileRight, profileTop, profileBottom);
 
-                liniaSzkleniaKontur = await CalculateOffsetPolygon(
-                    przeskalowanePunkty, offsetGlassLeft, offsetGlassRight, offsetGlassTop, offsetGlassBottom);
+                    liniaSzkleniaKonturZLukami = await CalculateOffsetPolygonKonturTrojkat(
+                    przeskalowanePunktyZLukami, offsetGlassLeft, offsetGlassRight, offsetGlassTop, offsetGlassBottom);
+
+                    liniaOkuciaKonturZLukami = await CalculateOffsetPolygonKonturTrojkat(
+                        przeskalowanePunktyZLukami, offsetOkuciaLeft, offsetOkuciaRight, offsetOkuciaTop, offsetOkuciaBottom);
+
+                    konturWenetrznyPodRysunek = await CalculateOffsetPolygonKonturTrojkat(
+                        przeskalowanePunktyZLukami,
+                        offsetKorpusWewnetrznyLeft, offsetKorpusWewnetrznyRight,
+                        offsetKorpusWewnetrznyTop, offsetKorpusWewnetrznyBottom);
+                }
+                else
+                {
+                    wewnetrznyKonturZLukami = await CalculateOffsetPolygonKonturAll(
+                    przeskalowanePunktyZLukami, profileLeft, profileRight, profileTop, profileBottom);
+
+                    liniaSzkleniaKonturZLukami = await CalculateOffsetPolygonKonturAll(
+                    przeskalowanePunktyZLukami, offsetGlassLeft, offsetGlassRight, offsetGlassTop, offsetGlassBottom);
+
+                    liniaOkuciaKonturZLukami = await CalculateOffsetPolygonKonturAll (
+                        przeskalowanePunktyZLukami, offsetOkuciaLeft, offsetOkuciaRight, offsetOkuciaTop, offsetOkuciaBottom);
+
+                    konturWenetrznyPodRysunek = await CalculateOffsetPolygonKonturAll(
+                        przeskalowanePunktyZLukami,
+                        offsetKorpusWewnetrznyLeft, offsetKorpusWewnetrznyRight,
+                        offsetKorpusWewnetrznyTop, offsetKorpusWewnetrznyBottom);
+                }
+
+
+                    liniaSzkleniaKontur = await CalculateOffsetPolygon(
+                        przeskalowanePunkty, offsetGlassLeft, offsetGlassRight, offsetGlassTop, offsetGlassBottom);
 
                 wierzcholkiWenetrznePodRysunek = await CalculateOffsetPolygon(
                     przeskalowanePunktyPodRysynek,
                     offsetKorpusWewnetrznyLeft, offsetKorpusWewnetrznyRight,
                     offsetKorpusWewnetrznyTop, offsetKorpusWewnetrznyBottom);
 
-                liniaSzkleniaKonturZLukami = await CalculateOffsetPolygonKontur(
-                    przeskalowanePunktyZLukami, offsetGlassLeft, offsetGlassRight, offsetGlassTop, offsetGlassBottom);
 
-                liniaOkuciaKonturZLukami = await CalculateOffsetPolygonKontur(
-                    przeskalowanePunktyZLukami, offsetOkuciaLeft, offsetOkuciaRight, offsetOkuciaTop, offsetOkuciaBottom);
-
-                konturWenetrznyPodRysunek = await CalculateOffsetPolygonKontur(
-                    przeskalowanePunktyZLukami,
-                    offsetKorpusWewnetrznyLeft, offsetKorpusWewnetrznyRight,
-                    offsetKorpusWewnetrznyTop, offsetKorpusWewnetrznyBottom);
             }
 
             if (wewnetrznyKonturZLukami == null)
@@ -4950,7 +4988,250 @@ namespace GEORGE.Client.Pages.Okna
         // ============================================================
         // CalculateOffsetPolygonKontur
         // ============================================================
-        public async Task<List<ContourSegment>> CalculateOffsetPolygonKontur(
+
+        public async Task<List<ContourSegment>> CalculateOffsetPolygonKonturAll(
+        List<ContourSegment> segments,
+        float profileLeft,
+        float profileRight,
+        float profileTop,
+        float profileBottom)
+        {
+            if (segments == null || segments.Count == 0)
+                return new List<ContourSegment>();
+
+            const double EPS = 1e-6;
+            const double TOLERANCJA = 0.01;
+
+            // ⭐ bbox z całego konturu (z próbkowaniem łuków)
+            var (bboxMinX, bboxMaxX, bboxMinY, bboxMaxY) = ComputeContourBbox(segments);
+            var bboxCenter = new XPoint(
+                (bboxMinX + bboxMaxX) / 2.0,
+                (bboxMinY + bboxMaxY) / 2.0);
+
+            bool isFullCircle = segments.All(s => s.Type == SegmentType.Arc);
+
+            var offsetSegments = new List<ContourSegment>();
+            var arcRadiusCache = new Dictionary<string, float>();
+
+            for (int i = 0; i < segments.Count; i++)
+            {
+                var seg = segments[i];
+
+                double dx = seg.End.X - seg.Start.X;
+                double dy = seg.End.Y - seg.Start.Y;
+                double length = Math.Sqrt(dx * dx + dy * dy);
+
+                // ⭐ pomijaj tylko zerowej długości LINIE (nie łuki — pełne koło ma start≈end)
+                if (seg.Type == SegmentType.Line && length < EPS) continue;
+
+                // ⭐ klasyfikacja pozycyjna — ta sama dla linii i łuków
+                string side = KlasyfikujSegmentPoPozycji(seg, bboxMinX, bboxMaxX, bboxMinY, bboxMaxY);
+
+                float offsetValue = side switch
+                {
+                    "Góra" => profileTop,
+                    "Dół" => profileBottom,
+                    "Lewa" => profileLeft,
+                    "Prawa" => profileRight,
+                    _ => 0
+                };
+
+                if (seg.Type == SegmentType.Line)
+                {
+                    double tx = dx / length;
+                    double ty = dy / length;
+                    double nx = ty;
+                    double ny = -tx;
+
+                    var midpoint = new XPoint(
+                        (seg.Start.X + seg.End.X) / 2.0,
+                        (seg.Start.Y + seg.End.Y) / 2.0);
+
+                    var testA = new XPoint(midpoint.X + nx * offsetValue, midpoint.Y + ny * offsetValue);
+                    var testB = new XPoint(midpoint.X - nx * offsetValue, midpoint.Y - ny * offsetValue);
+
+                    double da = DistanceSquared(testA, bboxCenter);
+                    double db = DistanceSquared(testB, bboxCenter);
+                    double sign = da < db ? 1 : -1;
+
+                    var p1 = SnapPoint(new XPoint(
+                        seg.Start.X + nx * offsetValue * sign,
+                        seg.Start.Y + ny * offsetValue * sign));
+                    var p2 = SnapPoint(new XPoint(
+                        seg.End.X + nx * offsetValue * sign,
+                        seg.End.Y + ny * offsetValue * sign));
+
+                    offsetSegments.Add(new ContourSegment(p1, p2)
+                    { Informacja = seg.Informacja ?? side });
+                }
+                else if (seg.Type == SegmentType.Arc && seg.Center != null)
+                {
+                    var center = seg.Center.Value;
+
+                    // ⭐ wypukłość względem bboxCenter — ta sama reguła co sign-logic dla linii
+                    var arcMid = GetSegmentMidpoint(seg);
+                    var chordMid = new XPoint(
+                        (seg.Start.X + seg.End.X) / 2.0,
+                        (seg.Start.Y + seg.End.Y) / 2.0);
+
+                    bool isConvex;
+                    if (isFullCircle)
+                        isConvex = true;
+                    else
+                        isConvex = DistanceSquared(arcMid, bboxCenter)
+                                 > DistanceSquared(chordMid, bboxCenter);
+
+                    string arcKey = $"{Math.Round(center.X, 3)}_{Math.Round(center.Y, 3)}_{Math.Round(seg.Radius, 3)}_{isConvex}";
+
+                    if (!arcRadiusCache.ContainsKey(arcKey))
+                    {
+                        // ⭐ wypukły → promień maleje; wklęsły → promień rośnie
+                        float signedRadius = isConvex
+                            ? (float)(seg.Radius - offsetValue)
+                            : (float)(seg.Radius + offsetValue);
+                        arcRadiusCache[arcKey] = signedRadius;
+                    }
+
+                    float newRadius = arcRadiusCache[arcKey];
+                    if (newRadius < 0.1f) newRadius = 0.1f;
+
+                    double startAngle = Math.Atan2(seg.Start.Y - center.Y, seg.Start.X - center.X);
+                    double endAngle = Math.Atan2(seg.End.Y - center.Y, seg.End.X - center.X);
+
+                    var newStart = SnapPoint(new XPoint(
+                        center.X + newRadius * Math.Cos(startAngle),
+                        center.Y + newRadius * Math.Sin(startAngle)));
+                    var newEnd = SnapPoint(new XPoint(
+                        center.X + newRadius * Math.Cos(endAngle),
+                        center.Y + newRadius * Math.Sin(endAngle)));
+
+                    // ⭐ zachowaj oryginalne CCW (było `true` na sztywno)
+                    offsetSegments.Add(new ContourSegment(newStart, newEnd, center, newRadius, seg.CounterClockwise)
+                    { Informacja = seg.Informacja ?? (isFullCircle ? "ARC_FULL_CIRCLE" : side) });
+                }
+            }
+
+            // ─────────────── łączenie przecięć sąsiednich segmentów ───────────────
+            var result = new List<ContourSegment>();
+
+            for (int i = 0; i < offsetSegments.Count; i++)
+            {
+                int prevIndex = (i - 1 + offsetSegments.Count) % offsetSegments.Count;
+
+                var current = offsetSegments[i];
+                var previous = offsetSegments[prevIndex];
+
+                XPoint refStart = segments[i].Start;
+                XPoint? intersection = null;
+
+                if (current.Type == SegmentType.Line && previous.Type == SegmentType.Line)
+                {
+                    intersection = GetLinesIntersectionK(previous.Start, previous.End, current.Start, current.End);
+                }
+                else if (previous.Type == SegmentType.Line && current.Type == SegmentType.Arc && current.Center.HasValue)
+                {
+                    var pts = GetLineCircleIntersections(previous.Start, previous.End,
+                        current.Center.Value, current.Radius);
+                    intersection = ChooseClosestTo(pts, refStart);
+                }
+                else if (previous.Type == SegmentType.Arc && previous.Center.HasValue && current.Type == SegmentType.Line)
+                {
+                    var pts = GetLineCircleIntersections(current.Start, current.End,
+                        previous.Center.Value, previous.Radius);
+                    intersection = ChooseClosestTo(pts, refStart);
+                }
+                else if (previous.Type == SegmentType.Arc && current.Type == SegmentType.Arc &&
+                         previous.Center.HasValue && current.Center.HasValue)
+                {
+                    var pts = GetCircleCircleIntersections(
+                        previous.Center.Value, previous.Radius,
+                        current.Center.Value, current.Radius);
+                    intersection = ChooseClosestTo(pts, refStart);
+                }
+
+                if (intersection.HasValue && !double.IsNaN(intersection.Value.X))
+                {
+                    if (result.Count > 0)
+                        result[^1].End = intersection.Value;
+
+                    if (current.Type == SegmentType.Arc && current.Center.HasValue)
+                    {
+                        // ⭐ current.CounterClockwise (nie `true`)
+                        result.Add(new ContourSegment(
+                            intersection.Value, current.End,
+                            current.Center, current.Radius,
+                            current.CounterClockwise)
+                        { Informacja = current.Informacja });
+                    }
+                    else
+                    {
+                        result.Add(new ContourSegment(intersection.Value, current.End)
+                        { Informacja = current.Informacja });
+                    }
+                }
+                else
+                {
+                    if (result.Count > 0)
+                        result[^1].End = current.Start;
+
+                    result.Add(current);
+                }
+            }
+
+            // ─────────────── normalizacja orientacji konturu (CCW) ───────────────
+            if (result.Count > 0)
+            {
+                double pole = 0;
+                for (int i = 0; i < result.Count; i++)
+                {
+                    var c = result[i];
+                    var n = result[(i + 1) % result.Count];
+                    pole += (c.Start.X * n.Start.Y) - (n.Start.X * c.Start.Y);
+                }
+                pole /= 2.0;
+
+                if (pole < 0)
+                {
+                    // ⭐ odwrócenie z zachowaniem orientacji łuków
+                    result.Reverse();
+                    for (int i = 0; i < result.Count; i++)
+                    {
+                        var seg = result[i];
+                        if (seg.Type == SegmentType.Arc && seg.Center.HasValue)
+                        {
+                            result[i] = new ContourSegment(
+                                seg.End, seg.Start,
+                                seg.Center, seg.Radius,
+                                !seg.CounterClockwise)
+                            { Informacja = seg.Informacja };
+                        }
+                        else
+                        {
+                            result[i] = new ContourSegment(seg.End, seg.Start)
+                            { Informacja = seg.Informacja };
+                        }
+                    }
+                }
+            }
+
+            // ─────────────── domknięcie pętli ───────────────
+            if (result.Count > 0)
+            {
+                var firstStart = result[0].Start;
+                var lastEnd = result[^1].End;
+
+                double odleglosc = Math.Sqrt(Math.Pow(lastEnd.X - firstStart.X, 2) +
+                                             Math.Pow(lastEnd.Y - firstStart.Y, 2));
+
+                if (odleglosc > TOLERANCJA)
+                    result[^1].End = result[0].Start;
+            }
+
+            await Task.CompletedTask;
+            return result;
+        }
+
+        public async Task<List<ContourSegment>> CalculateOffsetPolygonKonturTrojkat(
      List<ContourSegment> segments,
      float profileLeft,
      float profileRight,
@@ -5203,7 +5484,7 @@ namespace GEORGE.Client.Pages.Okna
         // ============================================================
         // CalculateOffsetPolygonKonturSkrzydlo
         // ============================================================
-        public async Task<List<ContourSegment>> CalculateOffsetPolygonKonturSkrzydlo(
+        public async Task<List<ContourSegment>> CalculateOffsetPolygonKonturSkrzydloTrojkat(
          List<ContourSegment> segments,
          float profileLeft,
          float profileRight,
@@ -5445,6 +5726,299 @@ namespace GEORGE.Client.Pages.Okna
 
             // ─────────────── normalizacja orientacji konturu (CCW) ───────────────
             // (po offsetowaniu może się odwrócić np. przy offsetcie do środka większym niż połowa szerokości)
+            if (result.Count > 0)
+            {
+                double pole = 0;
+                for (int i = 0; i < result.Count; i++)
+                {
+                    var c = result[i];
+                    var n = result[(i + 1) % result.Count];
+                    pole += (c.Start.X * n.Start.Y) - (n.Start.X * c.Start.Y);
+                }
+                pole /= 2.0;
+
+                if (pole < 0)
+                {
+                    result.Reverse();
+                    for (int i = 0; i < result.Count; i++)
+                    {
+                        var seg = result[i];
+                        if (seg.Type == SegmentType.Arc && seg.Center.HasValue)
+                        {
+                            result[i] = new ContourSegment(
+                                seg.End, seg.Start,
+                                seg.Center, seg.Radius,
+                                !seg.CounterClockwise)
+                            { Informacja = seg.Informacja };
+                        }
+                        else
+                        {
+                            result[i] = new ContourSegment(seg.End, seg.Start)
+                            { Informacja = seg.Informacja };
+                        }
+                    }
+                }
+            }
+
+            // ─────────────── domknięcie pętli ───────────────
+            if (result.Count > 0)
+            {
+                var firstStart = result[0].Start;
+                var lastEnd = result[^1].End;
+
+                double odleglosc = Math.Sqrt(Math.Pow(lastEnd.X - firstStart.X, 2) +
+                                             Math.Pow(lastEnd.Y - firstStart.Y, 2));
+
+                if (odleglosc > TOLERANCJA)
+                    result[^1].End = result[0].Start;
+            }
+
+            await Task.CompletedTask;
+            return result;
+        }
+
+        public async Task<List<ContourSegment>> CalculateOffsetPolygonKonturSkrzydloAll(
+        List<ContourSegment> segments,
+        float profileLeft,
+        float profileRight,
+        float profileTop,
+        float profileBottom,
+        bool elementLiniowy)
+        {
+            if (segments == null || segments.Count == 0)
+                return new List<ContourSegment>();
+
+            const double EPS = 1e-6;
+            const double TOLERANCJA = 0.01;
+
+            // ─────────────── specjalny przypadek: element liniowy (2 segmenty) ───────────────
+            if (elementLiniowy && segments.Count == 2)
+            {
+                var seg1 = segments[0];
+                var seg2 = segments[1];
+
+                if (seg1.Type == SegmentType.Line && seg2.Type == SegmentType.Line)
+                {
+                    var p1 = seg1.Start;
+                    var p2 = seg2.End;
+
+                    double dx = p2.X - p1.X;
+                    double dy = p2.Y - p1.Y;
+                    double length = Math.Sqrt(dx * dx + dy * dy);
+
+                    if (length > EPS)
+                    {
+                        double angleRadians = Math.Atan2(dy, dx);
+                        double angleDegrees = angleRadians * (180.0 / Math.PI);
+                        if (angleDegrees < 0) angleDegrees += 360.0;
+
+                        string side = StronaOknaHelper.OkreslStrone((float)angleDegrees, 0, null);
+
+                        double offsetX = 0, offsetY = 0;
+                        switch (side)
+                        {
+                            case "Góra": offsetY = -profileTop; break;
+                            case "Dół": offsetY = profileBottom; break;
+                            case "Lewa": offsetX = profileLeft; break;
+                            case "Prawa": offsetX = -profileRight; break;
+                        }
+
+                        return new List<ContourSegment>
+                {
+                    new ContourSegment(
+                        new XPoint(seg1.Start.X + offsetX, seg1.Start.Y + offsetY),
+                        new XPoint(seg1.End.X   + offsetX, seg1.End.Y   + offsetY))
+                    { Informacja = seg1.Informacja ?? side },
+                    new ContourSegment(
+                        new XPoint(seg2.Start.X + offsetX, seg2.Start.Y + offsetY),
+                        new XPoint(seg2.End.X   + offsetX, seg2.End.Y   + offsetY))
+                    { Informacja = seg2.Informacja ?? side }
+                };
+                    }
+                }
+                else
+                {
+                    BledySystemowe.Add("CalculateOffsetPolygonKonturSkrzydlo: Element liniowy z niestandardowymi segmentami - zwracam oryginał");
+                    return segments;
+                }
+            }
+
+            // ⭐ bbox z całego konturu (z próbkowaniem łuków)
+            var (bboxMinX, bboxMaxX, bboxMinY, bboxMaxY) = ComputeContourBbox(segments);
+            var bboxCenter = new XPoint(
+                (bboxMinX + bboxMaxX) / 2.0,
+                (bboxMinY + bboxMaxY) / 2.0);
+
+            bool isFullCircle = segments.All(s => s.Type == SegmentType.Arc);
+
+            var offsetSegments = new List<ContourSegment>();
+            var arcRadiusCache = new Dictionary<string, float>();
+
+            for (int i = 0; i < segments.Count; i++)
+            {
+                var seg = segments[i];
+
+                double dx = seg.End.X - seg.Start.X;
+                double dy = seg.End.Y - seg.Start.Y;
+                double length = Math.Sqrt(dx * dx + dy * dy);
+
+                if (seg.Type == SegmentType.Line && length < EPS) continue;
+
+                // ⭐ klasyfikacja pozycyjna
+                string side = KlasyfikujSegmentPoPozycji(seg, bboxMinX, bboxMaxX, bboxMinY, bboxMaxY);
+
+                float offsetValue = side switch
+                {
+                    "Góra" => profileTop,
+                    "Dół" => profileBottom,
+                    "Lewa" => profileLeft,
+                    "Prawa" => profileRight,
+                    _ => 0
+                };
+
+                if (seg.Type == SegmentType.Line)
+                {
+                    double tx = dx / length;
+                    double ty = dy / length;
+                    double nx = ty;
+                    double ny = -tx;
+
+                    var midpoint = new XPoint(
+                        (seg.Start.X + seg.End.X) / 2.0,
+                        (seg.Start.Y + seg.End.Y) / 2.0);
+
+                    var testA = new XPoint(midpoint.X + nx * offsetValue, midpoint.Y + ny * offsetValue);
+                    var testB = new XPoint(midpoint.X - nx * offsetValue, midpoint.Y - ny * offsetValue);
+
+                    double da = DistanceSquared(testA, bboxCenter);
+                    double db = DistanceSquared(testB, bboxCenter);
+
+                    // ⭐ zachowany oryginalny sign-logic (obsługa ujemnych offsetów skrzydeł)
+                    double sign;
+                    if (offsetValue >= 0) sign = da < db ? 1 : -1;
+                    else sign = da < db ? -1 : 1;
+
+                    var p1 = SnapPoint(new XPoint(
+                        seg.Start.X + nx * offsetValue * sign,
+                        seg.Start.Y + ny * offsetValue * sign));
+                    var p2 = SnapPoint(new XPoint(
+                        seg.End.X + nx * offsetValue * sign,
+                        seg.End.Y + ny * offsetValue * sign));
+
+                    offsetSegments.Add(new ContourSegment(p1, p2)
+                    { Informacja = seg.Informacja ?? side });
+                }
+                else if (seg.Type == SegmentType.Arc && seg.Center != null)
+                {
+                    var center = seg.Center.Value;
+
+                    var arcMid = GetSegmentMidpoint(seg);
+                    var chordMid = new XPoint(
+                        (seg.Start.X + seg.End.X) / 2.0,
+                        (seg.Start.Y + seg.End.Y) / 2.0);
+
+                    bool isConvex;
+                    if (isFullCircle)
+                        isConvex = true;
+                    else
+                        isConvex = DistanceSquared(arcMid, bboxCenter)
+                                 > DistanceSquared(chordMid, bboxCenter);
+
+                    string arcKey = $"{Math.Round(center.X, 3)}_{Math.Round(center.Y, 3)}_{Math.Round(seg.Radius, 3)}_{isConvex}";
+
+                    if (!arcRadiusCache.ContainsKey(arcKey))
+                    {
+                        // ⭐ wypukły → r - offset; wklęsły → r + offset
+                        //    (działa też dla ujemnych offsetów skrzydeł)
+                        float signedRadius = isConvex
+                            ? (float)(seg.Radius - offsetValue)
+                            : (float)(seg.Radius + offsetValue);
+                        arcRadiusCache[arcKey] = signedRadius;
+                    }
+
+                    float newRadius = arcRadiusCache[arcKey];
+                    if (newRadius < 0.1f) newRadius = 0.1f;
+
+                    double startAngle = Math.Atan2(seg.Start.Y - center.Y, seg.Start.X - center.X);
+                    double endAngle = Math.Atan2(seg.End.Y - center.Y, seg.End.X - center.X);
+
+                    var newStart = SnapPoint(new XPoint(
+                        center.X + newRadius * Math.Cos(startAngle),
+                        center.Y + newRadius * Math.Sin(startAngle)));
+                    var newEnd = SnapPoint(new XPoint(
+                        center.X + newRadius * Math.Cos(endAngle),
+                        center.Y + newRadius * Math.Sin(endAngle)));
+
+                    // ⭐ zachowaj oryginalne CCW
+                    offsetSegments.Add(new ContourSegment(newStart, newEnd, center, newRadius, seg.CounterClockwise)
+                    { Informacja = seg.Informacja ?? (isFullCircle ? "ARC_FULL_CIRCLE" : side) });
+                }
+            }
+
+            // ─────────────── łączenie przecięć sąsiednich segmentów ───────────────
+            var result = new List<ContourSegment>();
+
+            for (int i = 0; i < offsetSegments.Count; i++)
+            {
+                var current = offsetSegments[i];
+                var previous = offsetSegments[(i - 1 + offsetSegments.Count) % offsetSegments.Count];
+
+                XPoint? intersection = null;
+
+                if (current.Type == SegmentType.Line && previous.Type == SegmentType.Line)
+                    intersection = GetLinesIntersectionK(previous.Start, previous.End, current.Start, current.End);
+                else if (previous.Type == SegmentType.Line && current.Type == SegmentType.Arc && current.Center != null)
+                {
+                    var pts = GetLineCircleIntersections(previous.Start, previous.End, current.Center.Value, current.Radius);
+                    intersection = ChooseClosestTo(pts, current.Start);
+                }
+                else if (previous.Type == SegmentType.Arc && previous.Center != null && current.Type == SegmentType.Line)
+                {
+                    var pts = GetLineCircleIntersections(current.Start, current.End, previous.Center.Value, previous.Radius);
+                    intersection = ChooseClosestTo(pts, current.Start);
+                }
+                else if (previous.Type == SegmentType.Arc && current.Type == SegmentType.Arc &&
+                         previous.Center != null && current.Center != null)
+                {
+                    var pts = GetCircleCircleIntersections(previous.Center.Value, previous.Radius,
+                                                            current.Center.Value, current.Radius);
+                    intersection = ChooseClosestTo(pts, current.Start);
+                }
+
+                if (intersection != null && !double.IsNaN(intersection.Value.X))
+                {
+                    if (result.Count > 0)
+                        result[^1].End = intersection.Value;
+
+                    if (current.Type == SegmentType.Arc && current.Center != null)
+                    {
+                        // ⭐ current.CounterClockwise (nie `true`)
+                        result.Add(new ContourSegment(intersection.Value, current.End,
+                            current.Center, current.Radius,
+                            current.CounterClockwise)
+                        { Informacja = current.Informacja });
+                    }
+                    else
+                    {
+                        result.Add(new ContourSegment(intersection.Value, current.End)
+                        { Informacja = current.Informacja });
+                    }
+                }
+                else
+                {
+                    if (result.Count > 0)
+                    {
+                        var srodek = new XPoint(
+                            (result[^1].End.X + current.Start.X) / 2.0,
+                            (result[^1].End.Y + current.Start.Y) / 2.0);
+                        result[^1].End = srodek;
+                        current.Start = srodek;
+                    }
+                    result.Add(current);
+                }
+            }
+
+            // ─────────────── normalizacja orientacji konturu (CCW) ───────────────
             if (result.Count > 0)
             {
                 double pole = 0;

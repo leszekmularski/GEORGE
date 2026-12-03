@@ -1,14 +1,10 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Numerics;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.ComponentModel.DataAnnotations;
 
 namespace GEORGE.Shared.Models
 {
     public class KonfModele
     {
+        [Key]
         public int Id { get; set; }
         public Guid RowId { get; set; } = Guid.NewGuid();
         public Guid RowIdSystem { get; set; }
@@ -29,6 +25,7 @@ namespace GEORGE.Shared.Models
         public int? ZwiekszNaddatekGdyKatInny90 { get; set; } = 0; //Dodaj do długości gdy kąt inny niż 90 stop
         public string? Uwagi { get; set; }
         public bool WidocznaNaLiscie { get; set; } = true; // Czy widoczna na liscie do wyboru w modelach
+        public bool ModelMozeMiecSzybe { get; set; } = false;// Do modelu można wstawić szybę lub panel
 
         // Obrazek DXF w bazie
         public byte[] Rysunek { get; set; } = Array.Empty<byte>();

@@ -3670,7 +3670,6 @@
 
         if (_generatorStates.TryGetValue(ostatni, out var state))
         {
-
             _generatorStates.Remove(ostatni);
 
             _ksztaltyNaRegion.Remove(state.IdRegion);
@@ -3806,8 +3805,8 @@
                 * 0.90 = 10% marginesu.
                  */
 
-                double scaleX =
-                    CanvasWidth / shapesWidth;
+                                                                double scaleX =
+                                                                    CanvasWidth / shapesWidth;
 
                 double scaleY =
                     CanvasHeight / shapesHeight;
@@ -4955,10 +4954,22 @@
             return;
         }
 
-        // Rama nie może mieć szyby - to sprawdzenia
-        if (region.Rama)
+        bool ramaFix = false;
+
+        if (_regionsDualRama != null && _regionsDualRama.Any() && _generatorStates != null)
         {
-            await _message.Warning($"⚠️ Region {region.Id} to rama — szybę można przypisać tylko do skrzydła.", 1.5);
+            var regPodSzybe = _generatorStates.FirstOrDefault(x => x.Value.IdRegion == region.Id);
+
+            if(regPodSzybe.Value != null)
+            {
+                ramaFix = regPodSzybe.Value.WybranyModel.ModelMozeMiecSzybe;
+            }
+        }
+
+        // Rama nie może mieć szyby - to sprawdzenia
+        if (region.Rama && !ramaFix)
+        {
+            await _message.Warning($"⚠️ Region {region.Id} to rama — szybę można przypisać tylko do skrzydła lub ramy FIX.", 1.5);
             return;
         }
 
@@ -4967,16 +4978,25 @@
             && istniejacy.Id == WybranyPakietSzybowy!.Id)
         {
             _szybyNaRegion.Remove(region.Id);
+            await SuperRenderowanieOkna();
             //await _message.Info($"↩ Usunięto szybę z regionu {region.Id}", 1);
         }
         else
         {
             _szybyNaRegion[region.Id] = WybranyPakietSzybowy;
+            _logger.LogDebug($"✅ {WybranyPakietSzybowy!.Nazwa} dodano → region {region.Id} _szybyNaRegion: {_szybyNaRegion.Count}");
             //await _message.Success($"✅ {WybranyPakietSzybowy!.Nazwa} → region {region.Id}", 1);
         }
 
         _logger.LogDebug($"🪟 Szyby w regionach: {_szybyNaRegion.Count}");
 
+        var ostatni = _generatorStates.Keys.LastOrDefault();
+
+        if (!string.IsNullOrWhiteSpace(ostatni))
+        {
+          _generatorStates[ostatni].SzybyNaRegion = _szybyNaRegion.LastOrDefault().Value;
+        }
+  
         // Wyrysuj oznaczenia na canvasie
         await DrawAllCanvasElements();   // ← istniejąca metoda; dołożymy w niej overlay
         StateHasChanged();
@@ -5437,7 +5457,7 @@
             foreach (var el in state.ElementyRamyRysowane)
                 SkalujKsztaltElementu(el, scaleX, scaleY);
     }
-    
+
     /// Przelicza ElementyRamyRysowane dla każdego stanu, używając istniejących regionów
     /// (zachowuje Id, nie generuje nowych regionów).
     ///
@@ -8840,14 +8860,29 @@
 
         //_logger.LogDebug($"📐 BuildContourFromPoints -> Oryginalny kontur miał {contur.Count} left:{left} right:{right} top:{top} bottom:{bottom}.");
 
-        return await _generator.CalculateOffsetPolygonKonturSkrzydlo(
+        if(bezDuplikatow.Count == 3)
+        {
+            return await _generator.CalculateOffsetPolygonKonturSkrzydloTrojkat(
             bezDuplikatow,
             left,
             right,
             top,
             bottom,
             elementLiniowy: false
-        );
+            );
+        }
+        else
+        {
+            return await _generator.CalculateOffsetPolygonKonturSkrzydloAll(
+            bezDuplikatow,
+            left,
+            right,
+            top,
+            bottom,
+            elementLiniowy: false
+            );
+        }
+    
     }
 
     private XPoint? PrzeciecieLinii(XPoint p1, XPoint p2, XPoint p3, XPoint p4)
@@ -10723,6 +10758,15 @@
 
             int narysowane = 0;
 
+             var  ksztaltyDoRysowania = ksztalty
+                    .Where(k =>
+                        k != null &&
+                        k.WierzcholkiZLukami != null &&
+                        k.WierzcholkiZLukami.Count > 0)
+                    .ToList<dynamic>();
+
+            //ksztaltyDoRysowania[0].szyby = _szybyNaRegion;
+
             foreach (var kvp in _szybyNaRegion)
             {
                 if (_disposed)
@@ -10858,7 +10902,6 @@
     {
         if (_context == null || segments == null || segments.Count < 3)
             return;
-
         try
         {
             float gruboscLinii = (float)(1.5 / Math.Max(_aktywnaSkala, 0.001));

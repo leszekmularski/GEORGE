@@ -2361,6 +2361,9 @@
                                 <div class="canvas-toggles" style="color: aquamarine;">
                                     <label><input type="checkbox" @bind="pokazWartosciPunktow" /> Pokaż wartości punktów</label>
                                     <label><input type="checkbox" @bind="pokazLegende" /> Pokaż legendę</label>
+                                    <label>
+                                        Pakiet szybowy: @(wybranyStan.SzybyNaRegion?.Nazwa ?? "Brak danych")  Ilość szyb: @(wybranyStan.SzybyNaRegion?.LiczbaSzyb)
+                                    </label>
                                 </div>
 
                                 <div id="tab3" class="canvas-container"

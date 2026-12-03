@@ -337,6 +337,9 @@ namespace GEORGE.Server.Migrations
                     b.Property<string>("KtoZapisal")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<bool>("ModelMozeMiecSzybe")
+                        .HasColumnType("bit");
+
                     b.Property<int?>("NaddatekNaZgrzewNaStrone")
                         .HasColumnType("int");
 
