@@ -2025,7 +2025,7 @@
     private PakietSzybowy? WybranyPakietSzybowy;
 
     // Przypisania: regionId → pakiet szybowy
-    private Dictionary<string, PakietSzybowy> _szybyNaRegion = new();
+    //private Dictionary<string, PakietSzybowy> _szybyNaRegion = new();
 
     private readonly SemaphoreSlim _zmienWymiarySemaphore = new(1, 1);
 
@@ -3805,8 +3805,8 @@
                 * 0.90 = 10% marginesu.
                  */
 
-                                                                double scaleX =
-                                                                    CanvasWidth / shapesWidth;
+                double scaleX =
+                    CanvasWidth / shapesWidth;
 
                 double scaleY =
                     CanvasHeight / shapesHeight;
@@ -4579,61 +4579,99 @@
     /// <summary>
     /// Znajduje region typu WIELOKĄT (dla pozostałych kształtów) - szuka regionów z 3+ wierzchołkami
     /// </summary>
-    private ShapeRegion? FindPolygonRegionAtPosition(double x, double y, bool tylkoRama)
+
+    private ShapeRegion? FindPolygonRegionAtPosition(
+        double x,
+        double y,
+        bool tylkoRama)
     {
-        if (_regionsDualRama == null || !_regionsDualRama.Any() ||
-            _regionsSkrzydlo == null || !_regionsSkrzydlo.Any())
+        // 1. Wybór właściwej kolekcji
+        var regionsToCheck = tylkoRama
+            ? _regionsDualRama
+            : _regionsSkrzydlo;
+
+        if (regionsToCheck == null || !regionsToCheck.Any())
         {
-            _logger.LogDebug("❌ Brak regionów do sprawdzenia!");
+            _logger.LogDebug(
+                "FindPolygonRegionAtPosition: brak regionów. tylkoRama={TylkoRama}",
+                tylkoRama);
+
             return null;
         }
 
-        var regionsToCheck = tylkoRama ? _regionsDualRama : _regionsSkrzydlo;
-        _logger.LogDebug($"🔍 FindPolygonRegionAtPosition: Sprawdzam {regionsToCheck.Count} regionów");
-        _logger.LogDebug($"🔍 Punkt: X={x:F2}, Y={y:F2}, tylkoRama={tylkoRama}");
+        _logger.LogDebug(
+            "FindPolygonRegionAtPosition: Sprawdzam {Liczba} regionów. tylkoRama={TylkoRama}",
+            regionsToCheck.Count,
+            tylkoRama);
 
+        // 2. Sprawdzenie regionów
         foreach (var region in regionsToCheck)
         {
-            // Sprawdzamy TYLKO regiony z 3+ wierzchołkami (wielokąty)
-            if (region.Wierzcholki == null || region.Wierzcholki.Count < 3)
-            {
+            if (region.Wierzcholki == null ||
+                region.Wierzcholki.Count < 3)
                 continue;
+
+            // Przy wyszukiwaniu ramy wymagamy stanu GeneratorState
+            if (tylkoRama)
+            {
+                var stan = _generatorStates?.Values.FirstOrDefault(gs =>
+                    gs != null &&
+                    gs.CzyElementJestRama &&
+                    (
+                        gs.IdRegion == region.Id ||
+                        gs.IdRegion?.StartsWith(
+                            region.Id + "R|",
+                            StringComparison.OrdinalIgnoreCase) == true
+                    ));
+
+                if (stan == null)
+                {
+                    _logger.LogDebug(
+                        "Znaleziono region ramy pod kursorem: {Id}",
+                        region.Id);
+
+                    return region;
+                }
+
+                // Przepisujemy pełny identyfikator stanu do zwracanego regionu
+                region.Id = stan.IdRegion;
+
+                _logger.LogDebug(
+                    "Dopasowano region ramy: {RegionId}",
+                    region.Id);
             }
 
-            _logger.LogDebug($"🟢 Test wielokąta {region.Id}: Typ={region.TypKsztaltu}, Wierzchołki={region.Wierzcholki.Count}");
-
-            // Bounding box (optymalizacja)
+            // 3. Bounding Box
             double minX = region.Wierzcholki.Min(p => p.X);
             double maxX = region.Wierzcholki.Max(p => p.X);
             double minY = region.Wierzcholki.Min(p => p.Y);
             double maxY = region.Wierzcholki.Max(p => p.Y);
 
-            _logger.LogDebug($"   BoundingBox: X[{minX:F2}–{maxX:F2}], Y[{minY:F2}–{maxY:F2}]");
-
-            bool inBoundingBox = (x >= minX && x <= maxX && y >= minY && y <= maxY);
-            _logger.LogDebug($"   Punkt w bounding box? {inBoundingBox}");
+            bool inBoundingBox =
+                x >= minX && x <= maxX &&
+                y >= minY && y <= maxY;
 
             if (!inBoundingBox)
-            {
-                _logger.LogDebug($"   ⏭️ Pomijam - punkt poza bounding box");
                 continue;
-            }
 
-            // 1️⃣ Test: punkt w wielokącie
+            // 4. Punkt wewnątrz wielokąta
             if (IsPointInPolygon(region.Wierzcholki, x, y))
             {
-                _logger.LogDebug($"✅ Znaleziono region (wnętrze): {region.Id}");
+                _logger.LogDebug(
+                    "Znaleziono region (wnętrze): {RegionId}",
+                    region.Id);
+
                 return region;
             }
 
-            // 2️⃣ Test: punkt blisko krawędzi
-            _logger.LogDebug($"   Testuję krawędzie...");
+            // 5. Punkt blisko krawędzi
+            double tolerance = 4 / Math.Max(_aktywnaSkala, 0.001);
+
             for (int i = 0; i < region.Wierzcholki.Count; i++)
             {
                 var a = region.Wierzcholki[i];
-                var b = region.Wierzcholki[(i + 1) % region.Wierzcholki.Count];
-
-                double tolerance = 4 / _aktywnaSkala;
+                var b = region.Wierzcholki[
+                    (i + 1) % region.Wierzcholki.Count];
 
                 if (IsPointNearLine(
                     x, y,
@@ -4641,17 +4679,22 @@
                     b.X, b.Y,
                     tolerance))
                 {
-                    _logger.LogDebug($"✅ Znaleziono region (krawędź): {region.Id}");
+                    _logger.LogDebug(
+                        "Znaleziono region (krawędź): {RegionId}",
+                        region.Id);
+
                     return region;
                 }
             }
-
-            _logger.LogDebug($"   ❌ Punkt nie jest wewnątrz ani na krawędzi");
         }
 
-        _logger.LogDebug("❌ Nie znaleziono regionu-wielokąta");
+        _logger.LogDebug(
+            "Nie znaleziono regionu. tylkoRama={TylkoRama}",
+            tylkoRama);
+
         return null;
     }
+
 
     /// <summary>
     /// Pomocnicza metoda do obliczania odległości punktu od linii
@@ -4941,66 +4984,319 @@
         }
     }
 
+
+
     private async Task PrzypiszSzybeDoRegionu(double modelX, double modelY)
     {
-        if (WybranyPakietSzybowy == null) return;
+        if (WybranyPakietSzybowy == null)
+            return;
 
-        // Znajdź region pod kursorem — bez ograniczenia "tylko rama"
-        var region = FindPolygonRegionAtPosition(modelX, modelY, tylkoRama: false);
+        // ---------------------------------------------------------
+        // 1. ZNAJDŹ REGION POD KURSOREM
+        // ---------------------------------------------------------
+
+        ShapeRegion? region = FindPolygonRegionAtPosition(
+            modelX,
+            modelY,
+            tylkoRama: false);
 
         if (region == null)
         {
-            await _message.Warning($"❌ Nie znaleziono regionu pod kursorem (X: {modelX:F1}, Y: {modelY:F1})", 1.5);
+            // Fallback: sprawdź regiony ramy, w tym ramy FIX
+            region = FindPolygonRegionAtPosition(
+                modelX,
+                modelY,
+                tylkoRama: true);
+        }
+
+        if (region == null)
+        {
+            await _message.Warning(
+                $"❌ Nie znaleziono regionu pod kursorem (X: {modelX:F1}, Y: {modelY:F1})",
+                1.5);
+
             return;
         }
 
-        bool ramaFix = false;
+        // ---------------------------------------------------------
+        // 2. SPRAWDŹ SŁOWNIK GENERATOR STATES
+        // ---------------------------------------------------------
 
-        if (_regionsDualRama != null && _regionsDualRama.Any() && _generatorStates != null)
+        if (_generatorStates == null || _generatorStates.Count == 0)
         {
-            var regPodSzybe = _generatorStates.FirstOrDefault(x => x.Value.IdRegion == region.Id);
+            _logger.LogWarning(
+                "PrzypiszSzybeDoRegionu: słownik _generatorStates jest pusty.");
 
-            if(regPodSzybe.Value != null)
+            await _message.Warning(
+                "⚠️ Brak stanów generatora — nie można przypisać szyby.",
+                1.5);
+
+            return;
+        }
+
+        string regionId = region.Id?.Trim() ?? "";
+
+        if (string.IsNullOrWhiteSpace(regionId))
+        {
+            _logger.LogWarning(
+                "PrzypiszSzybeDoRegionu: znaleziony region nie ma identyfikatora.");
+
+            return;
+        }
+
+        GeneratorState? gs = null;
+        string? znalezionyKlucz = null;
+
+        // ---------------------------------------------------------
+        // 3. DOPASOWANIE BEZPOŚREDNIE
+        //    Przykład: GUID|0
+        // ---------------------------------------------------------
+
+        if (_generatorStates.TryGetValue(regionId, out var gsDirect) &&
+            gsDirect != null)
+        {
+            gs = gsDirect;
+            znalezionyKlucz = regionId;
+        }
+
+        // ---------------------------------------------------------
+        // 4. DOPASOWANIE KLUCZA RAMY
+        //    Przykład: GUID|0 -> GUIDR|0
+        // ---------------------------------------------------------
+
+        if (gs == null)
+        {
+            string? kluczRamy = WstawRDoKlucza(regionId);
+
+            if (kluczRamy != null &&
+                _generatorStates.TryGetValue(kluczRamy, out var gsRama) &&
+                gsRama != null)
             {
-                ramaFix = regPodSzybe.Value.WybranyModel.ModelMozeMiecSzybe;
+                gs = gsRama;
+                znalezionyKlucz = kluczRamy;
+
+                _logger.LogDebug(
+                    "PrzypiszSzybeDoRegionu: znaleziono stan ramy FIX. Region={RegionId}, Klucz={Klucz}",
+                    regionId,
+                    kluczRamy);
             }
         }
 
-        // Rama nie może mieć szyby - to sprawdzenia
-        if (region.Rama && !ramaFix)
+        // ---------------------------------------------------------
+        // 5. FALLBACK PO IdRegion
+        // ---------------------------------------------------------
+
+        if (gs == null)
         {
-            await _message.Warning($"⚠️ Region {region.Id} to rama — szybę można przypisać tylko do skrzydła lub ramy FIX.", 1.5);
+            var pasujaceStany = _generatorStates
+                .Where(kvp =>
+                    kvp.Value != null &&
+                    string.Equals(
+                        kvp.Value.IdRegion?.Trim(),
+                        regionId,
+                        StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (pasujaceStany.Count == 1)
+            {
+                gs = pasujaceStany[0].Value;
+                znalezionyKlucz = pasujaceStany[0].Key;
+            }
+            else if (pasujaceStany.Count > 1)
+            {
+                _logger.LogWarning(
+                    "PrzypiszSzybeDoRegionu: wiele stanów ma IdRegion={RegionId}. Klucze: [{Klucze}]",
+                    regionId,
+                    string.Join(", ", pasujaceStany.Select(x => x.Key)));
+
+                await _message.Warning(
+                    "⚠️ Znaleziono kilka stanów dla tego regionu.",
+                    1.5);
+
+                return;
+            }
+        }
+
+        // ---------------------------------------------------------
+        // 6. FALLBACK PO IdRegion Z R
+        // ---------------------------------------------------------
+
+        if (gs == null)
+        {
+            string? kluczRamy = WstawRDoKlucza(regionId);
+
+            if (kluczRamy != null)
+            {
+                var pasujaceStany = _generatorStates
+                    .Where(kvp =>
+                        kvp.Value != null &&
+                        string.Equals(
+                            kvp.Value.IdRegion?.Trim(),
+                            kluczRamy,
+                            StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                if (pasujaceStany.Count == 1)
+                {
+                    gs = pasujaceStany[0].Value;
+                    znalezionyKlucz = pasujaceStany[0].Key;
+                }
+                else if (pasujaceStany.Count > 1)
+                {
+                    _logger.LogWarning(
+                        "PrzypiszSzybeDoRegionu: wiele stanów ma IdRegion={KluczRamy}. Klucze: [{Klucze}]",
+                        kluczRamy,
+                        string.Join(", ", pasujaceStany.Select(x => x.Key)));
+
+                    await _message.Warning(
+                        "⚠️ Znaleziono kilka stanów ramy dla tego regionu.",
+                        1.5);
+
+                    return;
+                }
+            }
+        }
+
+        // ---------------------------------------------------------
+        // 7. OSTATECZNA KONTROLA
+        // ---------------------------------------------------------
+
+        if (gs == null || znalezionyKlucz == null)
+        {
+            _logger.LogWarning(
+                "PrzypiszSzybeDoRegionu: brak GeneratorState dla regionId={RegionId}. Dostępne klucze: [{Klucze}]",
+                regionId,
+                string.Join(", ", _generatorStates.Keys));
+
+            await _message.Warning(
+                $"⚠️ Brak stanu generatora dla regionu {regionId} — nie można przypisać szyby.",
+                1.5);
+
             return;
         }
 
-        // Toggle: ten sam pakiet już jest → usuń, inny → zamień
-        if (_szybyNaRegion.TryGetValue(region.Id, out var istniejacy)
-            && istniejacy.Id == WybranyPakietSzybowy!.Id)
+        _logger.LogDebug(
+            "PrzypiszSzybeDoRegionu: znaleziono GeneratorState. Region={RegionId}, Klucz={Klucz}, CzyElementJestRama={CzyRama}",
+            regionId,
+            znalezionyKlucz,
+            gs.CzyElementJestRama);
+
+        // ---------------------------------------------------------
+        // 8. SPRAWDŹ, CZY REGION MOŻE MIEĆ SZYBĘ
+        //    ZACHOWANA PIERWOTNA LOGIKA RAMY FIX
+        // ---------------------------------------------------------
+
+        bool ramaFix = gs.WybranyModel?.ModelMozeMiecSzybe ?? false;
+
+        if (region.Rama && !ramaFix)
         {
-            _szybyNaRegion.Remove(region.Id);
-            await SuperRenderowanieOkna();
-            //await _message.Info($"↩ Usunięto szybę z regionu {region.Id}", 1);
+            await _message.Warning(
+                $"⚠️ Region {regionId} to rama — szybę można przypisać tylko do skrzydła lub ramy FIX.",
+                1.5);
+
+            return;
+        }
+
+        // ---------------------------------------------------------
+        // 9. TOGGLE - PRZYPISANIE LUB USUNIĘCIE SZYBY
+        // ---------------------------------------------------------
+
+        if (gs.SzybyNaRegion != null &&
+            gs.SzybyNaRegion.Id == WybranyPakietSzybowy.Id)
+        {
+            gs.SzybyNaRegion = null;
+
+            _logger.LogDebug(
+                "↩ Usunięto szybę '{Nazwa}' z regionu {RegionId} (klucz: {Klucz})",
+                WybranyPakietSzybowy.Nazwa,
+                regionId,
+                znalezionyKlucz);
         }
         else
         {
-            _szybyNaRegion[region.Id] = WybranyPakietSzybowy;
-            _logger.LogDebug($"✅ {WybranyPakietSzybowy!.Nazwa} dodano → region {region.Id} _szybyNaRegion: {_szybyNaRegion.Count}");
-            //await _message.Success($"✅ {WybranyPakietSzybowy!.Nazwa} → region {region.Id}", 1);
+            gs.SzybyNaRegion = WybranyPakietSzybowy;
+
+            _logger.LogDebug(
+                "✅ Przypisano szybę '{Nazwa}' (RowId={RowId}) do regionu {RegionId} (klucz: {Klucz})",
+                WybranyPakietSzybowy.Nazwa,
+                WybranyPakietSzybowy.Id,
+                regionId,
+                znalezionyKlucz);
         }
 
-        _logger.LogDebug($"🪟 Szyby w regionach: {_szybyNaRegion.Count}");
+        // ---------------------------------------------------------
+        // 10. PODSUMOWANIE
+        // ---------------------------------------------------------
 
-        var ostatni = _generatorStates.Keys.LastOrDefault();
+        int regionowZSzyba = _generatorStates.Values
+            .Count(s => s?.SzybyNaRegion != null);
 
-        if (!string.IsNullOrWhiteSpace(ostatni))
-        {
-          _generatorStates[ostatni].SzybyNaRegion = _szybyNaRegion.LastOrDefault().Value;
-        }
-  
-        // Wyrysuj oznaczenia na canvasie
-        await DrawAllCanvasElements();   // ← istniejąca metoda; dołożymy w niej overlay
+        _logger.LogDebug(
+            "🪟 Regionów z szybą: {Liczba} / {Wszystkie}",
+            regionowZSzyba,
+            _generatorStates.Count);
+
+        // ---------------------------------------------------------
+        // 11. ODŚWIEŻ RYSUNEK
+        // ---------------------------------------------------------
+
+        await SuperRenderowanieOkna();
+
         StateHasChanged();
     }
+
+
+    private static string? WstawRDoKlucza(string? klucz)
+    {
+        if (string.IsNullOrWhiteSpace(klucz))
+            return null;
+
+        int idx = klucz.LastIndexOf('|');
+
+        if (idx <= 0)
+            return null;
+
+        // Jeśli R już istnieje, nie dodawaj go ponownie.
+        if (klucz[idx - 1] == 'R')
+            return klucz;
+
+        return klucz.Substring(0, idx) + "R" + klucz.Substring(idx);
+    }
+
+
+    // ---------------------------------------------------------
+    // POMOCNICZA FUNKCJA DOPASOWANIA IDENTYFIKATORÓW
+    // ---------------------------------------------------------
+
+    private static bool CzyIdRegionuPasuje(string? idDoSprawdzenia, string? regionId)
+    {
+        if (string.IsNullOrWhiteSpace(idDoSprawdzenia) ||
+            string.IsNullOrWhiteSpace(regionId))
+        {
+            return false;
+        }
+
+        string id = idDoSprawdzenia.Trim();
+        string region = regionId.Trim();
+
+        if (string.Equals(
+            id,
+            region,
+            StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // GUIDR|0 lub GUID|0
+        return id.StartsWith(
+            region + "R|",
+            StringComparison.OrdinalIgnoreCase)
+            ||
+            id.StartsWith(
+                region + "|",
+                StringComparison.OrdinalIgnoreCase);
+    }
+
 
     public async Task<DraggedModelInfo> GetDraggedModelInfoAsync()
     {
@@ -8860,7 +9156,7 @@
 
         //_logger.LogDebug($"📐 BuildContourFromPoints -> Oryginalny kontur miał {contur.Count} left:{left} right:{right} top:{top} bottom:{bottom}.");
 
-        if(bezDuplikatow.Count == 3)
+        if (bezDuplikatow.Count == 3)
         {
             return await _generator.CalculateOffsetPolygonKonturSkrzydloTrojkat(
             bezDuplikatow,
@@ -8882,7 +9178,7 @@
             elementLiniowy: false
             );
         }
-    
+
     }
 
     private XPoint? PrzeciecieLinii(XPoint p1, XPoint p2, XPoint p3, XPoint p4)
@@ -10739,10 +11035,9 @@
         }
     }
 
-
     private async Task DrawGlassOverlays()
     {
-        if (_context == null || !_szybyNaRegion.Any())
+        if (_context == null || _generatorStates == null || !_generatorStates.Any())
             return;
 
         bool saved = false;
@@ -10756,75 +11051,286 @@
             await _context.TranslateAsync(_offsetX, _offsetY);
             await _context.ScaleAsync(_aktywnaSkala, _aktywnaSkala);
 
-            int narysowane = 0;
+            // ============================================================
+            // PRZEBIEG 1: kreskowane tło dla regionów BEZ pakietu szybowego
+            // ============================================================
+            int zakreskowane = 0;
 
-             var  ksztaltyDoRysowania = ksztalty
-                    .Where(k =>
-                        k != null &&
-                        k.WierzcholkiZLukami != null &&
-                        k.WierzcholkiZLukami.Count > 0)
-                    .ToList<dynamic>();
-
-            //ksztaltyDoRysowania[0].szyby = _szybyNaRegion;
-
-            foreach (var kvp in _szybyNaRegion)
+            foreach (var kvp in _generatorStates)
             {
-                if (_disposed)
-                    break;
+                if (_disposed) break;
 
-                var regionId = kvp.Key;
-                var pakiet = kvp.Value;
+                var gs = kvp.Value;
+                if (gs == null) continue;
 
-                if (!_generatorStates.TryGetValue(regionId, out var gs))
-                    continue;
+                // Kreskujemy TYLKO regiony bez szyby
+                if (gs.SzybyNaRegion != null) continue;
 
-                var generator = gs?.Generator;
+                // OPCJA: odkomentuj, aby kreskować tylko skrzydła (pomijać ramy)
+                // if (gs.Rama) continue;
 
-                var punkty = generator?.liniaSzkleniaKontur;
-                var punktyILuki = generator?.liniaSzkleniaKonturZLukami;
+                var generator = gs.Generator;
+                if (generator == null) continue;
 
-                if (punkty == null || punkty.Count < 3 ||
-                    punktyILuki == null || punktyILuki.Count < 3)
-                    continue;
+                var punktyILuki = generator.liniaSzkleniaKonturZLukami;
+                if (punktyILuki == null || punktyILuki.Count < 3) continue;
 
-                if (punkty.Any(p => p.X <= 1 || p.Y <= 1))
-                    continue;
+                var punkty = generator.liniaSzkleniaKontur;
+                if (punkty == null || punkty.Count < 3) continue;
+                if (punkty.Any(p => p.X <= 1 || p.Y <= 1)) continue;
 
                 if (!oknaMogaBycLukowe)
                 {
-                    await RysujPunktyJakoSzybe(punkty, pakiet);
+                    await RysujKreskowaneTlo(punkty);
                 }
                 else
                 {
-                    await RysujPunktyJakoSzybeContour(punktyILuki, pakiet);
+                    await RysujKreskowaneTloContour(punktyILuki);
                 }
+
+                zakreskowane++;
+            }
+
+            // ============================================================
+            // PRZEBIEG 2: właściwe szyby dla regionów Z pakietem
+            // ============================================================
+            int narysowane = 0;
+            int pominiete = 0;
+
+            foreach (var kvp in _generatorStates)
+            {
+                if (_disposed) break;
+
+                var gs = kvp.Value;
+                if (gs?.SzybyNaRegion == null) continue;
+
+                var pakiet = gs.SzybyNaRegion;
+                var generator = gs.Generator;
+
+                if (generator == null)
+                {
+                    _logger.LogDebug(
+                        "⏭️ Pominięto {Klucz}: generator == null", kvp.Key);
+                    pominiete++;
+                    continue;
+                }
+
+                var punkty = generator.liniaSzkleniaKontur;
+                var punktyILuki = generator.liniaSzkleniaKonturZLukami;
+
+                if (punkty == null || punkty.Count < 3 ||
+                    punktyILuki == null || punktyILuki.Count < 3)
+                {
+                    _logger.LogDebug(
+                        "⏭️ Pominięto {Klucz}: liniaSzkleniaKontur={Punkty}, liniaSzkleniaKonturZLukami={Luki}",
+                        kvp.Key,
+                        punkty?.Count ?? 0,
+                        punktyILuki?.Count ?? 0);
+                    pominiete++;
+                    continue;
+                }
+
+                if (!oknaMogaBycLukowe)
+                    await RysujPunktyJakoSzybe(punkty, pakiet);
+                else
+                    await RysujPunktyJakoSzybeContour(punktyILuki, pakiet);
 
                 narysowane++;
             }
 
             _logger.LogDebug(
-                "Narysowano {Liczba} szyb z {Wszystkie} przypisań.",
-                narysowane,
-                _szybyNaRegion.Count);
+                "Szyby: narysowane={Narysowane}, kreskowane={Kreskowane}, pominięte={Pominiete}, ogółem={Wszystkie}.",
+                narysowane, zakreskowane, pominiete, _generatorStates.Count);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Błąd rysowania szyb.");
+            _logger.LogError(ex, "Błąd rysowania szyb/kreskowania.");
         }
         finally
         {
             if (saved && _context != null)
             {
-                try
-                {
-                    await _context.RestoreAsync();
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Błąd przywracania kontekstu szyb.");
-                }
+                try { await _context.RestoreAsync(); }
+                catch (Exception ex) { _logger.LogWarning(ex, "Błąd przywracania kontekstu szyb."); }
             }
         }
+    }
+
+    /// <summary>
+/// Oblicza środek ciężkości (centroid) wielokąta z listy punktów.
+/// Dla wypukłych kształtów wynik ZAWSZE leży wewnątrz.
+/// </summary>
+private static XPoint ObliczSrodekCiezkosci(List<XPoint> punkty)
+{
+    if (punkty == null || punkty.Count == 0)
+        return new XPoint(0, 0);
+
+    if (punkty.Count < 3)
+    {
+        return new XPoint(
+            punkty.Average(p => p.X),
+            punkty.Average(p => p.Y));
+    }
+
+    double sumaPola = 0;
+    double sumaX = 0;
+    double sumaY = 0;
+
+    for (int i = 0; i < punkty.Count; i++)
+    {
+        var a = punkty[i];
+        var b = punkty[(i + 1) % punkty.Count];
+        double cross = a.X * b.Y - b.X * a.Y;
+        sumaPola += cross;
+        sumaX += (a.X + b.X) * cross;
+        sumaY += (a.Y + b.Y) * cross;
+    }
+
+    sumaPola /= 2.0;
+
+    if (Math.Abs(sumaPola) < 1e-9)
+    {
+        // Zdegenerowany wielokąt – fallback na średnią
+        return new XPoint(
+            punkty.Average(p => p.X),
+            punkty.Average(p => p.Y));
+    }
+
+    return new XPoint(
+        sumaX / (6.0 * sumaPola),
+        sumaY / (6.0 * sumaPola));
+}
+
+    /// <summary>
+    /// Rysuje skośne kreskowanie (hatch) wewnątrz wielokąta.
+    /// Używane dla regionów BEZ przypisanego pakietu szybowego.
+    /// </summary>
+    private async Task RysujKreskowaneTlo(List<XPoint> punkty)
+    {
+        if (_context == null || punkty == null || punkty.Count < 3)
+            return;
+
+        // 1. Ścieżka do clip() – wielokąt
+        await _context.BeginPathAsync();
+        await _context.MoveToAsync(punkty[0].X, punkty[0].Y);
+        for (int i = 1; i < punkty.Count; i++)
+            await _context.LineToAsync(punkty[i].X, punkty[i].Y);
+        await _context.ClosePathAsync();
+
+        // 2. Ustaw clip – wszystko dalsze rysowanie tylko wewnątrz wielokąta
+        await _context.ClipAsync();
+
+        // 3. Tło (lekko niebieskawe)
+        await _context.SetFillStyleAsync("rgba(180, 200, 220, 0.18)");
+        await _context.FillRectAsync(
+            punkty.Min(p => p.X), punkty.Min(p => p.Y),
+            punkty.Max(p => p.X) - punkty.Min(p => p.X),
+            punkty.Max(p => p.Y) - punkty.Min(p => p.Y));
+
+        // 4. Skośne linie
+        await RysujSkosneLinie(
+            punkty.Min(p => p.X), punkty.Min(p => p.Y),
+            punkty.Max(p => p.X), punkty.Max(p => p.Y));
+
+        // 5. Przywróć kontekst (bez clip)
+        await _context.RestoreAsync();
+    }
+
+    private async Task RysujKreskowaneTloContour(List<ContourSegment> kontur)
+    {
+        if (_context == null || kontur == null || kontur.Count < 2)
+            return;
+
+        // 1. Zbuduj ścieżkę z łukami
+        await _context.BeginPathAsync();
+
+        bool pierwszy = true;
+        foreach (var seg in kontur)
+        {
+            if (pierwszy)
+            {
+                await _context.MoveToAsync(seg.Start.X, seg.Start.Y);
+                pierwszy = false;
+            }
+
+            if (seg.Type == SegmentType.Arc && seg.Center.HasValue)
+            {
+                double startAngle = Math.Atan2(
+                    seg.Start.Y - seg.Center.Value.Y,
+                    seg.Start.X - seg.Center.Value.X);
+                double endAngle = Math.Atan2(
+                    seg.End.Y - seg.Center.Value.Y,
+                    seg.End.X - seg.Center.Value.X);
+
+                await _context.ArcAsync(
+                    seg.Center.Value.X, seg.Center.Value.Y,
+                    seg.Radius,
+                    startAngle, endAngle,
+                    seg.CounterClockwise);
+            }
+            else
+            {
+                await _context.LineToAsync(seg.End.X, seg.End.Y);
+            }
+        }
+        await _context.ClosePathAsync();
+
+        // 2. Clip
+        await _context.ClipAsync();
+
+        // 3. Bounding box do tła i linii
+        var xs = kontur.SelectMany(s => new[] { s.Start.X, s.End.X }).ToList();
+        var ys = kontur.SelectMany(s => new[] { s.Start.Y, s.End.Y }).ToList();
+        double minX = xs.Min(), minY = ys.Min();
+        double maxX = xs.Max(), maxY = ys.Max();
+
+        await _context.SetFillStyleAsync("rgba(180, 200, 220, 0.18)");
+        await _context.FillRectAsync(minX, minY, maxX - minX, maxY - minY);
+
+        await RysujSkosneLinie(minX, minY, maxX, maxY);
+
+        await _context.RestoreAsync();
+    }
+
+    /// <summary>
+    /// Rysuje skośne linie (45°) wypełniające prostokąt (minX,minY)-(maxX,maxY).
+    /// Wywołuj PO ustawieniu clip() – linie zostaną przycięte do kształtu regionu.
+    /// </summary>
+    private async Task RysujSkosneLinie(double minX, double minY, double maxX, double maxY)
+    {
+        if (_context == null) return;
+
+        // Gęstość kreski – w jednostkach modelu. Zmniejsz, jeśli chcesz gęściej.
+        const double ODSTEP = 12.0;
+
+        await _context.SetStrokeStyleAsync("rgba(120, 150, 180, 0.55)");
+        await _context.SetLineWidthAsync((float)0.7);
+        await _context.SetLineDashAsync(new[] { (float)4.0, (float)3.0 }); // opcjonalnie – linia przerywana
+
+        double szerokosc = maxX - minX;
+        double wysokosc = maxY - minY;
+
+        // Linie idą pod kątem 45° od lewej-góry do prawej-dołu.
+        // Startujemy od lewej krawędzi i przesuwamy się w prawo,
+        // potem to samo od górnej krawędzi – tak pokryjemy cały prostokąt.
+        // Dla prostokąta WxH "przekątna" w jednostkach X wynosi W+H.
+
+        await _context.BeginPathAsync();
+
+        // Linie zaczynające się na lewej krawędzi (idą w prawo-dół)
+        for (double d = -wysokosc; d < szerokosc; d += ODSTEP)
+        {
+            double x1 = minX + d;
+            double y1 = minY;
+            double x2 = minX + d + wysokosc;
+            double y2 = minY + wysokosc;
+
+            await _context.MoveToAsync(Math.Max(x1, minX), Math.Max(y1, minY));
+            await _context.LineToAsync(Math.Min(x2, maxX), Math.Min(y2, maxY));
+        }
+
+        await _context.StrokeAsync();
+        await _context.SetLineDashAsync(Array.Empty<float>()); // reset dashe
     }
 
     // Fallback: znajdź generator przez WybranyModel.RowId == regionId
@@ -10861,7 +11367,6 @@
             await _context.LineToAsync(punkty[i].X, punkty[i].Y);
         await _context.ClosePathAsync();
 
-        // ⭐ Kolor z pakietu zamiast sztywnego niebieskiego
         await _context.SetFillStyleAsync(pakiet.KolorRgba);
         await _context.FillAsync();
 
@@ -10869,39 +11374,27 @@
         await _context.SetLineWidthAsync(gruboscLinii);
         await _context.StrokeAsync();
 
-        // Wyśrodkowana etykieta
+        // ⭐ ZAWSZE centroid – dla trójkąta i prostokąta działa tak samo
         double minX = punkty.Min(p => p.X);
         double minY = punkty.Min(p => p.Y);
         double maxX = punkty.Max(p => p.X);
         double maxY = punkty.Max(p => p.Y);
 
-        if (punkty.Count == 3)
-        {
-            // Oblicz centroid trójkąta
-            double centroidX = (punkty[0].X + punkty[1].X + punkty[2].X) / 3;
-            double centroidY = (punkty[0].Y + punkty[1].Y + punkty[2].Y) / 3;
-            await RysujEtykieteSzyby(
-                cx: centroidX,
-                cy: centroidY,
-                szerModel: maxX - minX,
-                wysModel: maxY - minY,
-                pakiet: pakiet);
-        }
-        else
-        {
-            await RysujEtykieteSzyby(
-                cx: (minX + maxX) / 2,
-                cy: (minY + maxY) / 2,
-                szerModel: maxX - minX,
-                wysModel: maxY - minY,
-                pakiet: pakiet);
-        }
+        var srodek = ObliczSrodekCiezkosci(punkty);
+
+        await RysujEtykieteSzyby(
+            cx: srodek.X,
+            cy: srodek.Y,
+            szerModel: maxX - minX,
+            wysModel: maxY - minY,
+            pakiet: pakiet);
     }
 
     private async Task RysujPunktyJakoSzybeContour(List<ContourSegment> segments, PakietSzybowy pakiet)
     {
         if (_context == null || segments == null || segments.Count < 3)
             return;
+
         try
         {
             float gruboscLinii = (float)(1.5 / Math.Max(_aktywnaSkala, 0.001));
@@ -10919,7 +11412,6 @@
 
             await _context.ClosePathAsync();
 
-            // ⭐ Kolor z pakietu
             await _context.SetFillStyleAsync(pakiet.KolorRgba);
             await _context.FillAsync();
 
@@ -10927,37 +11419,36 @@
             await _context.SetLineWidthAsync(gruboscLinii);
             await _context.StrokeAsync();
 
-            // W metodzie RysujPunktyJakoSzybeContour dodaj warunek dla trójkąta
+            // ⭐ ZBIERZ WIERZCHOŁKI z segmentów – bez duplikatów
+            var wierzcholki = ZbierzWierzcholkiZSegmentow(segments);
+
+            if (wierzcholki.Count < 3)
+            {
+                _logger.LogDebug(
+                    "⚠️ RysujPunktyJakoSzybeContour: za mało wierzchołków ({Count})",
+                    wierzcholki.Count);
+                return;
+            }
+
+            // ⭐ CENTROID – działa dla trójkąta, prostokąta i dowolnego wielokąta
+            var srodek = ObliczSrodekCiezkosci(wierzcholki);
+
             var bbox = ObliczBboxSegmentow(segments);
 
-            if (segments.Count == 3 && segments[0].Type == SegmentType.Line && segments[1].Type == SegmentType.Line && segments[2].Type == SegmentType.Line)
-            {
-                // Oblicz centroid trójkąta
-                var p1 = segments[0].Start;
-                var p2 = segments[1].Start;
-                var p3 = segments[2].Start;
+            _logger.LogDebug(
+                "🪟 Etykieta szyby: typ kształtu = {Count} segmentów, " +
+                "centroid = ({CX:F1}, {CY:F1}), bbox = X[{BX:F1}–{BMaxX:F1}], Y[{BY:F1}–{BMaxY:F1}]",
+                segments.Count,
+                srodek.X, srodek.Y,
+                bbox.X, bbox.X + bbox.Width,
+                bbox.Y, bbox.Y + bbox.Height);
 
-                double centroidX = (p1.X + p2.X + p3.X) / 3;
-                double centroidY = (p1.Y + p2.Y + p3.Y) / 3;
-
-                // Przesuń etykietę do centroidu
-                await RysujEtykieteSzyby(
-                    cx: centroidX,
-                    cy: centroidY,
-                    szerModel: bbox.Width,
-                    wysModel: bbox.Height,
-                    pakiet: pakiet);
-            }
-            else
-            {
-                // Dla innych kształtów użyj środka bbox
-                await RysujEtykieteSzyby(
-                    cx: bbox.X + bbox.Width / 2,
-                    cy: bbox.Y + bbox.Height / 2,
-                    szerModel: bbox.Width,
-                    wysModel: bbox.Height,
-                    pakiet: pakiet);
-            }
+            await RysujEtykieteSzyby(
+                cx: srodek.X,
+                cy: srodek.Y,
+                szerModel: bbox.Width,
+                wysModel: bbox.Height,
+                pakiet: pakiet);
         }
         catch (Exception ex)
         {
@@ -10965,6 +11456,42 @@
         }
     }
 
+    /// <summary>
+    /// Zbiera wierzchołki z listy segmentów konturu (Start każdego segmentu),
+    /// pomijając duplikaty końca == początku sąsiedniego.
+    /// </summary>
+    private static List<XPoint> ZbierzWierzcholkiZSegmentow(List<ContourSegment> segments)
+    {
+        var punkty = new List<XPoint>();
+        const double EPS = 0.01;
+
+        foreach (var seg in segments)
+        {
+            if (seg == null) continue;
+
+            // Dodaj Start, jeśli różni się od ostatnio dodanego
+            if (punkty.Count == 0 ||
+                Math.Abs(punkty[^1].X - seg.Start.X) > EPS ||
+                Math.Abs(punkty[^1].Y - seg.Start.Y) > EPS)
+            {
+                punkty.Add(new XPoint(seg.Start.X, seg.Start.Y));
+            }
+        }
+
+        // Usuń ostatni, jeśli jest równy pierwszemu (zamknięcie pętli)
+        if (punkty.Count > 1)
+        {
+            var pierwszy = punkty[0];
+            var ostatni = punkty[^1];
+            if (Math.Abs(pierwszy.X - ostatni.X) < EPS &&
+                Math.Abs(pierwszy.Y - ostatni.Y) < EPS)
+            {
+                punkty.RemoveAt(punkty.Count - 1);
+            }
+        }
+
+        return punkty;
+    }
 
     /// Rysuje wyśrodkowaną etykietę pakietu szybowego:
     ///   • 3 linie (duży region):  etykieta / gabaryty / Ug

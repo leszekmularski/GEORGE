@@ -109,7 +109,7 @@ namespace GEORGE.Shared.Models
         [NotMapped]
         public string Etykieta =>
             Warstwy == null || !Warstwy.Any()
-                ? "(pusty)"
+                ? "(Wstaw pakiet szybowy)"
                 : string.Join("/", Warstwy.OrderBy(w => w.Kolejnosc)
                                           .Select(w => w.Grubosc.ToString("0.#")));
 

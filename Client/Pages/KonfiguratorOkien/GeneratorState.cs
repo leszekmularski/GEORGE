@@ -51,7 +51,7 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         public string? TypKsztaltu { get; set; }
         public bool Rama { get; set; }
 
-        public PakietSzybowy? SzybyNaRegion = new();
+        public PakietSzybowy? SzybyNaRegion { get; set; }
 
         public GeneratorState Clone()
         {

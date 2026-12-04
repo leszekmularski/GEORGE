@@ -29,12 +29,75 @@
         text-align: center;
     }
 
-        .preview img {
-            width: 80px;
-            height: auto;
-            border-radius: 5px;
-            box-shadow: 0 0 5px rgba(0, 0, 0, 0.2);
+    .preview img {
+        width: 80px;
+        height: auto;
+        border-radius: 5px;
+        box-shadow: 0 0 5px rgba(0, 0, 0, 0.2);
+    }
+
+
+    /* Zwykła konfiguracja */
+    .konf-card-normal {
+        background: #ffffff;
+        border: 1px solid #dee2e6;
+        border-left: 4px solid #ced4da;
+        border-radius: 9px;
+    }
+
+        /* Najechanie kursorem */
+        .konf-card-normal:hover {
+            background: #f5f9ff;
+            border-color: #9bbce0;
+            transform: translateX(2px);
         }
+
+    /* Wybrana konfiguracja */
+    .konf-card-selected {
+        background: #e8f3ff !important;
+        border: 2px solid #2878c7 !important;
+        border-left: 6px solid #1769aa !important;
+        border-radius: 9px;
+        box-shadow: 0 3px 10px rgba(40, 120, 199, 0.20);
+    }
+
+        /* Najechanie na wybraną konfigurację */
+        .konf-card-selected:hover {
+            background: #dcecff !important;
+            box-shadow: 0 4px 13px rgba(40, 120, 199, 0.28);
+        }
+
+    /* Nazwa wybranej konfiguracji */
+    .konf-name-selected {
+        color: #155da5 !important;
+        font-weight: 800 !important;
+    }
+
+    /* Informacje wybranej konfiguracji */
+    .konf-info-selected {
+        color: #24577f !important;
+    }
+
+    /* Etykieta WYBRANO */
+    .konf-badge-selected {
+        background: #1769aa;
+        color: white;
+        font-size: 10px;
+        padding: 6px 9px;
+        border-radius: 5px;
+        letter-spacing: 0.4px;
+    }
+
+    /* Miniatura */
+    .konf-thumbnail {
+        border: 2px solid #d5e5f5;
+        transition: all 0.2s ease;
+    }
+
+    .konf-card-selected .konf-thumbnail {
+        border-color: #2878c7;
+    }
+
 </style>
 
 <script>
@@ -318,52 +381,87 @@
                             </div>
                             <div class="card-body" style="max-height: 600px; overflow-y: auto;">
                                 @{
-                                    var listaKonf = PowiazanyModel == null ? KonfiguracjeSystemu : PowiazanyModel.KonfSystem;
+                                    var listaKonf = KonfiguracjeSystemu ?? new List<KonfSystem>();
                                 }
 
                                 @foreach (var konf in listaKonf)
                                 {
-                                    <div class="card mb-2 @(konf.CzyWybrany ? "border-success" : "")"
-                                         style="cursor: pointer; transition: all 0.3s ease;"
+                                    <div class="card mb-2 @(konf.CzyWybrany ? "konf-card-selected" : "konf-card-normal")"
+                                         style="cursor: pointer; transition: all 0.2s ease;"
                                          @onclick="() => ToggleWybrany(konf)">
+
                                         <div class="card-body p-2">
-                                            <div class="d-flex justify-content-between align-items-start">
-                                                <div class="form-check form-switch mb-0">
-                                                    <input class="form-check-input" type="checkbox"
-                                                           checked="@konf.CzyWybrany"
-                                                           @onchange="(e) => ToggleWybrany(konf, e)"
-                                                           @onclick:stopPropagation="true"
-                                                           id="check-@konf.RowId">
-                                                    <label class="form-check-label fw-bold small" for="check-@konf.RowId">
+
+                                            <div class="d-flex justify-content-between align-items-center">
+
+                                                <div class="d-flex align-items-center">
+
+                                                    <div class="form-check form-switch mb-0 me-2">
+
+                                                        <input class="form-check-input"
+                                                               type="checkbox"
+                                                               checked="@konf.CzyWybrany"
+                                                               @onchange="(e) => ToggleWybrany(konf, e)"
+                                                               @onclick:stopPropagation="true"
+                                                               id="check-@konf.RowId">
+
+                                                    </div>
+
+                                                    <label class="form-check-label fw-bold small @(konf.CzyWybrany ? "konf-name-selected" : "")"
+                                                           for="check-@konf.RowId">
                                                         @konf.Nazwa
                                                     </label>
+
                                                 </div>
-                                                <span class="badge @(konf.CzyWybrany ? "bg-success" : "bg-secondary") small">
-                                                    @(konf.CzyWybrany ? "✓" : "○")
-                                                </span>
+
+                                                @if (konf.CzyWybrany)
+                                                {
+                                                    <span class="badge konf-badge-selected">
+                                                        <i class="fas fa-check-circle me-1"></i>
+                                                        WYBRANO
+                                                    </span>
+                                                }
+                                                else
+                                                {
+                                                    <span class="badge bg-secondary">
+                                                        NIE WYBRANO
+                                                    </span>
+                                                }
+
                                             </div>
 
-                                            <div class="d-flex align-items-center mt-1">
+                                            <div class="d-flex align-items-center mt-2">
+
                                                 @if (konf.Rysunek != null && konf.Rysunek.Length > 0)
                                                 {
-                                                    <img src="@RysunekToBase64(konf.Rysunek)" alt="Miniatura"
-                                                         class="rounded me-2" style="width: 40px; height: 40px; object-fit: cover;" />
+                                                    <img src="@RysunekToBase64(konf.Rysunek)"
+                                                         alt="Miniatura"
+                                                         class="rounded me-2 konf-thumbnail"
+                                                         style="width: 48px; height: 48px; object-fit: cover;" />
                                                 }
-                                                <div>
-                                                    <small class="text-muted d-block">
+
+                                                <div class="flex-grow-1">
+
+                                                    <small class="d-block @(konf.CzyWybrany ? "konf-info-selected" : "text-muted")">
                                                         <strong>Indeks:</strong> @konf.IndeksElementu
                                                     </small>
+
                                                     @if (!string.IsNullOrEmpty(konf.Uwagi))
                                                     {
-                                                        <small class="text-muted d-block">
-                                                            <i class="fas fa-info-circle me-1"></i>@konf.Uwagi
+                                                        <small class="d-block mt-1 @(konf.CzyWybrany ? "konf-info-selected" : "text-muted")">
+                                                            <i class="fas fa-info-circle me-1"></i>
+                                                            @konf.Uwagi
                                                         </small>
                                                     }
+
                                                 </div>
+
                                             </div>
+
                                         </div>
                                     </div>
                                 }
+
                             </div>
                         </div>
                     }
@@ -454,9 +552,6 @@
     private KonfModele? EdytowanyModel;
 
     private string? PokazanyModelRowId;
-    private MVCKonfModele? PowiazanyModel;
-
-    private MVCKonfModele? PowiazanyModelPierwszyZapis;
 
     private bool pytanieOK = false;
 
@@ -497,115 +592,176 @@
 
     private async Task ToggleWybrany(KonfSystem konf)
     {
+        if (konf == null)
+            return;
+
         konf.CzyWybrany = !konf.CzyWybrany;
-        await OnChangeCzyWybrany(konf.CzyWybrany, konf);
+
+        await AktualizujWyborKonfiguracji(konf);
     }
 
     private async Task ToggleWybrany(KonfSystem konf, ChangeEventArgs e)
     {
-        konf.CzyWybrany = (bool)e.Value;
+        if (konf == null)
+            return;
 
-        if (!konf.CzyMozeBycFix && EdytowanyModel != null) EdytowanyModel.ModelMozeMiecSzybe = false;
+        konf.CzyWybrany = e.Value is bool zaznaczony && zaznaczony;
 
-        await OnChangeCzyWybrany(konf.CzyWybrany, konf);
+        await AktualizujWyborKonfiguracji(konf);
     }
+
+    private Task AktualizujWyborKonfiguracji(KonfSystem konf)
+    {
+        if (EdytowanyModel != null &&
+            konf.CzyWybrany &&
+            !konf.CzyMozeBycFix)
+        {
+            EdytowanyModel.ModelMozeMiecSzybe = false;
+        }
+
+        Console.WriteLine(
+            $"ZMIANA WYBORU: {konf.Nazwa} | " +
+            $"RowId: {konf.RowId} | " +
+            $"CzyWybrany: {konf.CzyWybrany}");
+
+        StateHasChanged();
+
+        return Task.CompletedTask;
+    }
+
 
     private async Task OnSystemSelected(ChangeEventArgs e)
     {
-        SelectedSystemId = e.Value.ToString();
+        SelectedSystemId = e.Value?.ToString();
 
-        Console.WriteLine($"Wybrano system o ID: {SelectedSystemId}");
+        Console.WriteLine($"Wybrano system: {SelectedSystemId}");
 
         if (string.IsNullOrEmpty(SelectedSystemId))
         {
-            PowiazanyModel = null;
-
-            if (KonfiguracjeSystemu != null) KonfiguracjeSystemu.Clear();
+            KonfiguracjeSystemu = new List<KonfSystem>();
             return;
         }
 
-        PowiazanyModel = null;
+        KonfiguracjeSystemu =
+            await Http.GetFromJsonAsync<List<KonfSystem>>(
+                $"api/konfsystem/FIND_ROWID_SYS/{SelectedSystemId}")
+            ?? new List<KonfSystem>();
 
-        KonfiguracjeSystemu = await Http.GetFromJsonAsync<List<KonfSystem>>($"api/konfsystem/FIND_ROWID_SYS/{SelectedSystemId}");
+        // Nowy system – nic nie jest zaznaczone.
+        foreach (var konf in KonfiguracjeSystemu)
+        {
+            konf.CzyWybrany = false;
+        }
 
-        ListaModeli = await Http.GetFromJsonAsync<List<KonfModele>>("api/konfmodele/");
+        ListaModeli =
+            await Http.GetFromJsonAsync<List<KonfModele>>(
+                "api/konfmodele/");
     }
 
     string WybralesElement = "";
 
-    private async Task PokazPowiazane(string rowId, string nazwaWybaranego, bool nieZeruj = false)
+    private async Task PokazPowiazane(
+     string rowId,
+     string nazwaWybaranego,
+     bool nieZeruj = false)
     {
+        if (string.IsNullOrEmpty(SelectedSystemId))
+            return;
+
         WybralesElement = nazwaWybaranego;
+        PokazanyModelRowId = rowId;
 
-        Console.WriteLine($"PokazPowiazane: {rowId} - {nazwaWybaranego}");
+        Console.WriteLine(
+            $"PokazPowiazane: {rowId} - {nazwaWybaranego}");
 
-        if (SelectedImage1 != null && SelectedImage2 != null && SelectedImage3 != null && SelectedImage4 != null)
+        try
         {
-            SelectedImage1 = new ImageOption();
-            SelectedImage2 = new ImageOption();
-            SelectedImage3 = new ImageOption();
-            SelectedImage4 = new ImageOption();
-        }
+            // 1. Pobierz WSZYSTKIE konfiguracje systemu.
+            KonfiguracjeSystemu =
+                await Http.GetFromJsonAsync<List<KonfSystem>>(
+                    $"api/konfsystem/FIND_ROWID_SYS/{SelectedSystemId}")
+                ?? new List<KonfSystem>();
 
-        if (PokazanyModelRowId == rowId && !nieZeruj)
-        {
-            PokazanyModelRowId = null;
-            PowiazanyModel = null;
-            Console.WriteLine("Akcja zeruj PowiazanyModel!!!!!");
-        }
-        else
-        {
-            PokazanyModelRowId = rowId;
-            PowiazanyModel = await Http.GetFromJsonAsync<MVCKonfModele>($"api/konfmodeleelementy/powiazaniajuzzaznaczone/{rowId}");
+            // 2. Pobierz zapisane powiązania edytowanego modelu.
+            var zapisanePowiazania =
+                await Http.GetFromJsonAsync<List<KonfModeleElementy>>(
+                    $"api/konfmodeleelementy/powiazania/{rowId}")
+                ?? new List<KonfModeleElementy>();
 
-            PowiazanyModel?.KonfSystem?.ForEach(e => e.CzyWybrany = true);
+            // 3. Przygotuj zbiór identyfikatorów powiązanych elementów.
+            var wybraneRowId = zapisanePowiazania
+                .Select(x => x.RowIdElement)
+                .ToHashSet();
 
-            if (EdytowanyModel != null && !string.IsNullOrEmpty(EdytowanyModel.PolaczenieNaroza))
+            // 4. Odtwórz zaznaczenia na pełnej liście.
+            foreach (var konf in KonfiguracjeSystemu)
             {
-                var powiazanyModel = EdytowanyModel.PolaczenieNaroza.Split(';');
-                if (powiazanyModel.Length > 3)
-                {
-                    SelectedImage1 = ImageOptions1.FirstOrDefault(x => x.Value == powiazanyModel[0].Trim()) ?? new ImageOption();
-                    SelectedImage2 = ImageOptions2.FirstOrDefault(x => x.Value == powiazanyModel[1].Trim()) ?? new ImageOption();
-                    SelectedImage3 = ImageOptions3.FirstOrDefault(x => x.Value == powiazanyModel[2].Trim()) ?? new ImageOption();
-                    SelectedImage4 = ImageOptions4.FirstOrDefault(x => x.Value == powiazanyModel[3].Trim()) ?? new ImageOption();
+                konf.CzyWybrany = wybraneRowId.Contains(konf.RowId);
+            }
 
-                    Console.WriteLine($"EdytowanyModel.PolaczenieNaroza: {EdytowanyModel.PolaczenieNaroza}");
+            // 5. Przywróć ustawienia naroży.
+            if (EdytowanyModel != null &&
+                !string.IsNullOrEmpty(EdytowanyModel.PolaczenieNaroza))
+            {
+                var powiazania = EdytowanyModel.PolaczenieNaroza.Split(';');
+
+                if (powiazania.Length > 3)
+                {
+                    SelectedImage1 = ImageOptions1.FirstOrDefault(
+                        x => x.Value == powiazania[0].Trim())
+                        ?? new ImageOption();
+
+                    SelectedImage2 = ImageOptions2.FirstOrDefault(
+                        x => x.Value == powiazania[1].Trim())
+                        ?? new ImageOption();
+
+                    SelectedImage3 = ImageOptions3.FirstOrDefault(
+                        x => x.Value == powiazania[2].Trim())
+                        ?? new ImageOption();
+
+                    SelectedImage4 = ImageOptions4.FirstOrDefault(
+                        x => x.Value == powiazania[3].Trim())
+                        ?? new ImageOption();
                 }
             }
+
+            Console.WriteLine(
+                $"Załadowano konfiguracji: {KonfiguracjeSystemu.Count}");
+
+            Console.WriteLine(
+                $"Zaznaczonych: {KonfiguracjeSystemu.Count(x => x.CzyWybrany)}");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(
+                $"Błąd ładowania powiązań: {ex.Message}");
+
+            await _message.Error(
+                $"Nie udało się załadować powiązań: {ex.Message}");
         }
 
         StateHasChanged();
     }
 
     bool czekajNaZaladowanieDanychWszytkich = false;
-    private async Task PokazWszystkieZModelu(string rowId)
+    private async Task PokazWszystkieZModelu(string? rowId)
     {
         if (string.IsNullOrEmpty(SelectedSystemId))
         {
-            _ = _notice.Info(new()
-            {
-                Message = "Informacja!!",
-                Description = $"Wybierz system!!",
-                Placement = NotificationPlacement.TopRight,
-                Duration = 5
-            });
+            await _message.Error("Wybierz system!");
             return;
         }
 
-        czekajNaZaladowanieDanychWszytkich = true;
+        // Wszystkie konfiguracje są już wyświetlane.
+        // Nie pobieramy ponownie zapisanych powiązań,
+        // ponieważ mogłoby to nadpisać niezapisane zmiany.
 
-        KonfiguracjeSystemu = await Http.GetFromJsonAsync<List<KonfSystem>>($"api/konfsystem/FIND_ROWID_SYS/{SelectedSystemId}");
-
-        ListaModeli = await Http.GetFromJsonAsync<List<KonfModele>>("api/konfmodele/");
-
-        PowiazanyModelPierwszyZapis = PowiazanyModel;
-
-        PowiazanyModel = null;
+        PokazanyModelRowId = null;
+        WybralesElement = "";
 
         StateHasChanged();
 
-        czekajNaZaladowanieDanychWszytkich = false;
+        await Task.CompletedTask;
     }
 
     private string RysunekToBase64(byte[]? imageData)
@@ -620,14 +776,29 @@
 
     private async Task DodajNowy()
     {
-        PowiazanyModel = null;
         PokazanyModelRowId = null;
+        WybralesElement = "";
+
         EdytowanyModel = new KonfModele();
 
         if (!string.IsNullOrEmpty(SelectedSystemId))
-            KonfiguracjeSystemu = await Http.GetFromJsonAsync<List<KonfSystem>>($"api/konfsystem/FIND_ROWID_SYS/{SelectedSystemId}");
+        {
+            KonfiguracjeSystemu =
+                await Http.GetFromJsonAsync<List<KonfSystem>>(
+                    $"api/konfsystem/FIND_ROWID_SYS/{SelectedSystemId}")
+                ?? new List<KonfSystem>();
 
-        // 🔥 zamiast Task.Delay - flaga, przewiniemy w OnAfterRenderAsync
+            foreach (var konf in KonfiguracjeSystemu)
+            {
+                konf.CzyWybrany = false;
+            }
+        }
+
+        SelectedImage1 = ImageOptions1.First();
+        SelectedImage2 = ImageOptions2.First();
+        SelectedImage3 = ImageOptions3.First();
+        SelectedImage4 = ImageOptions4.First();
+
         przewinDoModelu = true;
     }
 
@@ -666,265 +837,388 @@
         }
     }
 
-    private async Task OnChangeCzyWybrany(bool checkedValue, KonfSystem konf)
+    private Task OnChangeCzyWybrany(bool checkedValue, KonfSystem konf)
     {
-        Console.WriteLine($"Dla konfiguracji {konf.Nazwa}: checked = {checkedValue} konf.RowIdSystem: {konf.RowIdSystem}");
-        await Task.CompletedTask;
+        if (konf == null)
+            return Task.CompletedTask;
+
+        Console.WriteLine(
+            $"Dla konfiguracji {konf.Nazwa}: checked = {checkedValue}, RowId: {konf.RowId}");
+
+        // Jedno źródło prawdy – lista wyświetlana na stronie
+        var element = KonfiguracjeSystemu?
+            .FirstOrDefault(e => e.RowId == konf.RowId);
+
+        if (element != null)
+        {
+            element.CzyWybrany = checkedValue;
+        }
+
+        StateHasChanged();
+
+        return Task.CompletedTask;
     }
 
     private bool czakajAzZmienie = false;
 
     private async Task Zapisz()
     {
-        if (czekajNaZaladowanieDanychWszytkich) return;
-
-        var zaznaczoneKonfiguracje = KonfiguracjeSystemu
-        .Where(k => k.CzyWybrany)
-        .ToList();
-
-        if(zaznaczoneKonfiguracje.Count == 0)
-        {
-            Console.WriteLine("Nie wybrano żadnych konfiguracji systemu");
-            await _message.Error("Nie wybrano żadnych konfiguracji systemu. Wybierz z listy 🛠️ Powiązania elementów dla Modelu. Następnie kliknij ZAPISZ", 5);
+        if (czekajNaZaladowanieDanychWszytkich)
             return;
-        }
-
-        if (PowiazanyModel == null && PowiazanyModelPierwszyZapis != null)
-        {
-            PowiazanyModel = PowiazanyModelPierwszyZapis;
-            Console.WriteLine("EdytowanyModel ma wartość PowiazanyModel --> Pobieram dane z PowiazanyModelPierwszyZapis");
-        }
 
         if (EdytowanyModel == null)
         {
-            Console.WriteLine("EdytowanyModel ma wartość NULL");
             await _message.Error("EdytowanyModel ma wartość NULL");
             return;
         }
 
-        if (string.IsNullOrEmpty(EdytowanyModel.RowId.ToString()))
+        if (string.IsNullOrEmpty(SelectedSystemId) ||
+            !Guid.TryParse(SelectedSystemId, out Guid rowIdSystemu))
         {
-            Console.WriteLine("EdytowanyModel.RowId ma wartość NULL");
-            await _message.Error("EdytowanyModel.RowId ma wartość NULL");
+            await _message.Error("Nie wybrano prawidłowego systemu.");
             return;
         }
 
-        if (PowiazanyModel == null && KonfiguracjeSystemu == null)
+        if (KonfiguracjeSystemu == null)
         {
-            Console.WriteLine("PowiazanyModel ma wartość NULL");
-            await _message.Error("Wybierz z listy 🛠️ Powiązania elementów dla Modelu. Następnie kliknij ZAPISZ", 5);
+            await _message.Error("Nie załadowano konfiguracji systemu.");
             return;
         }
 
-        if (zaznaczoneKonfiguracje.Select(e => !e.CzyMozeBycFix && e.CzyWybrany).Any() && EdytowanyModel != null)
+        // =====================================================
+        // 1. POBIERZ AKTUALNIE ZAZNACZONE KONFIGURACJE
+        // =====================================================
+
+        var zaznaczoneKonfiguracje = KonfiguracjeSystemu
+            .Where(k => k.CzyWybrany)
+            .ToList();
+
+        Console.WriteLine(
+            $"ZAPIS: Wszystkich konfiguracji: {KonfiguracjeSystemu.Count}");
+
+        Console.WriteLine(
+            $"ZAPIS: Zaznaczonych konfiguracji: {zaznaczoneKonfiguracje.Count}");
+
+        foreach (var konf in KonfiguracjeSystemu)
+        {
+            Console.WriteLine(
+                $"KONFIGURACJA: {konf.Nazwa} | " +
+                $"RowId: {konf.RowId} | " +
+                $"CzyWybrany: {konf.CzyWybrany}");
+        }
+
+        if (zaznaczoneKonfiguracje.Count == 0)
+        {
+            await _message.Error(
+                "Nie wybrano żadnych konfiguracji systemu. " +
+                "Wybierz elementy z listy Powiązania.");
+            return;
+        }
+
+        // =====================================================
+        // 2. SPRAWDŹ MOŻLIWOŚĆ WSTAWIENIA SZYBY
+        // =====================================================
+
+        if (zaznaczoneKonfiguracje.Any(k => !k.CzyMozeBycFix) &&
+            EdytowanyModel.ModelMozeMiecSzybe)
         {
             EdytowanyModel.ModelMozeMiecSzybe = false;
 
-            _ = _notice.Info(new()
-            {
-                Message = "Informacja!!",
-                Description = "Jeden lub więcej profili nie może mieć szyby",
-                Duration = 4
-            });
+            await _message.Info(
+                "Jeden lub więcej wybranych profili nie może mieć wstawionej szyby. " +
+                "Opcja szyby została wyłączona. Zapisz ponownie.", 5);
 
+            return;
         }
-
-        Console.WriteLine($"EdytowanyModel.RowId: {EdytowanyModel.RowId}");
 
         czakajAzZmienie = true;
 
-        EdytowanyModel.PolaczenieNaroza = $"{SelectedImage1?.Value ?? "0-T0"};" +
-        $"{SelectedImage2?.Value ?? "0-T0"};" +
-        $"{SelectedImage3?.Value ?? "0-T0"};" +
-        $"{SelectedImage4?.Value ?? "0-T0"}";
-
-        EdytowanyModel.RowIdSystem = Guid.Parse(SelectedSystemId);
-
-        // 🔥 GENEROWANIE OBRAZKÓW PRZED ZAPISEM MODELU
         try
         {
-            Console.WriteLine($"EdytowanyModel.PolaczenieNaroza: {EdytowanyModel.PolaczenieNaroza}");
+            // =====================================================
+            // 3. PRZYGOTUJ DANE MODELU
+            // =====================================================
 
-            var baseUrlX = Navigation.BaseUri;
-            var imageUrl = $"{baseUrlX}api/images/sosna.jpg";
+            EdytowanyModel.PolaczenieNaroza =
+                $"{SelectedImage1?.Value ?? "0-T0"};" +
+                $"{SelectedImage2?.Value ?? "0-T0"};" +
+                $"{SelectedImage3?.Value ?? "0-T0"};" +
+                $"{SelectedImage4?.Value ?? "0-T0"}";
 
-            if (PowiazanyModel != null || KonfiguracjeSystemu != null)
+            EdytowanyModel.RowIdSystem = rowIdSystemu;
+
+            EdytowanyModel.KtoZapisal =
+                user + " - " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+
+            // =====================================================
+            // 4. GENEROWANIE RYSUNKU
+            // =====================================================
+
+            try
             {
-                Console.WriteLine("Rozpoczynam generowanie imageGenerator.GenerateImageAsync");
+                Console.WriteLine(
+                    "Rozpoczynam generowanie rysunku modelu.");
+
+                var baseUrlX = Navigation.BaseUri;
+
+                var imageUrl = $"{baseUrlX}api/images/sosna.jpg";
 
                 var imageGenerator = new ImageGenerator(Http);
-                var konfSystem = PowiazanyModel?.KonfSystem ?? KonfiguracjeSystemu;
 
-                if (konfSystem != null)
+                // UWAGA:
+                // Przekazujemy tylko aktualnie zaznaczone konfiguracje.
+                // Nie korzystamy już z PowiazanyModel.
+
+                byte[]? imageBytes = await imageGenerator.GenerateImageAsync(
+                    zaznaczoneKonfiguracje,
+                    EdytowanyModel.PolaczenieNaroza,
+                    500,
+                    500,
+                    imageUrl,
+                    "#ADD8E6");
+
+                if (imageBytes != null && imageBytes.Length > 0)
                 {
-                    byte[] imageBytes = null;
+                    EdytowanyModel.Rysunek = imageBytes;
 
-                    try
-                    {
-                        imageBytes = await imageGenerator.GenerateImageAsync(
-                        konfSystem,
-                        EdytowanyModel.PolaczenieNaroza,
-                        500,
-                        500,
-                        imageUrl,
-                        "#ADD8E6");
-                    }
-                    catch (ArgumentException ex)
-                    {
-                        Console.WriteLine($"Błąd walidacji: {ex.Message}");
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"Nieoczekiwany błąd: {ex.Message}");
-                    }
+                    EdytowanyModel.Ikona16x16 =
+                        ResizeImage(imageBytes, 16, 16);
 
-                    Console.WriteLine($"Zakończono generowanie - imageBytes: {imageBytes?.Length ?? 0} bytes");
+                    EdytowanyModel.Ikona32x32 =
+                        ResizeImage(imageBytes, 32, 32);
 
-                    if (imageBytes != null)
+                    Console.WriteLine(
+                        $"Wygenerowano rysunek: {imageBytes.Length} bytes");
+                }
+                else
+                {
+                    _ = _notice.Info(new()
                     {
-                        EdytowanyModel.Rysunek = imageBytes;
-                        EdytowanyModel.Ikona16x16 = ResizeImage(imageBytes, 16, 16);
-                        EdytowanyModel.Ikona32x32 = ResizeImage(imageBytes, 32, 32);
-
-                        Console.WriteLine("Wygenerowano ikony 16x16 oraz 32x32");
-                    }
-                    else
-                    {
-                        _ = _notice.Info(new()
-                        {
-                            Message = "Informacja!!",
-                            Description = "Nie wygenerowano obrazka sprawdź konfigurację! kliknij --> Pokaż wszystkie",
-                            Placement = NotificationPlacement.TopRight,
-                            Duration = 5
-                        });
-                    }
+                        Message = "Informacja!",
+                        Description = "Nie wygenerowano obrazka. Sprawdź konfigurację.",
+                        Placement = NotificationPlacement.TopRight,
+                        Duration = 5
+                    });
                 }
             }
-        }
-        catch (Exception ex)
-        {
-            _ = _notice.Info(new()
+            catch (Exception ex)
             {
-                Message = "Informacja!!",
-                Description = "Nie wygenerowano obrazka sprawdź konfigurację!!!!",
-                Placement = NotificationPlacement.TopRight,
-                Duration = 5
-            });
-            Console.WriteLine($"Błąd: {ex.Message} / {ex.StackTrace}");
-        }
+                Console.WriteLine(
+                    $"Błąd generowania rysunku: {ex.Message}");
 
-        EdytowanyModel.KtoZapisal = user + " - " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-
-        // 🔥 ZAPIS MODELU Z OBRAZKAMI
-        if (EdytowanyModel.Id == 0)
-        {
-            var response = await Http.PostAsJsonAsync(apiUrl, EdytowanyModel);
-
-            if (response.IsSuccessStatusCode)
-            {
-                EdytowanyModel = await response.Content.ReadFromJsonAsync<KonfModele>()
-                ?? new KonfModele();
-                Console.WriteLine("✅ Utworzono nowy model z obrazkami");
-            }
-            else
-            {
-                Console.WriteLine($"❌ Błąd API: {response.StatusCode}");
-                await _message.Error($"❌ Błąd API: {response.StatusCode}");
-            }
-        }
-        else
-        {
-            var response = await Http.PutAsJsonAsync($"{apiUrl}/{EdytowanyModel.Id}", EdytowanyModel);
-
-            if (response.IsSuccessStatusCode)
-            {
-                Console.WriteLine("✅ Zaktualizowano model z obrazkami");
-            }
-            else
-            {
-                Console.WriteLine($"❌ Błąd API: {response.StatusCode}");
-                await _message.Error($"❌ Błąd API: {response.StatusCode}");
-            }
-        }
-
-        var existingLinks = await Http.GetFromJsonAsync<List<KonfModeleElementy>>($"api/konfmodeleelementy/powiazania/{EdytowanyModel.RowId.ToString()}");
-
-        List<KonfModeleElementy> nowePowiazania = new();
-
-        if (PowiazanyModel != null)
-        {
-            KonfiguracjeSystemu = PowiazanyModel.KonfSystem;
-        }
-        else
-        {
-            if (PowiazanyModel == null)
-            {
                 _ = _notice.Info(new()
                 {
-                    Message = "Informacja!!",
-                    Description = "Brak powiązanych modeli!!!!",
-                    Placement = NotificationPlacement.TopLeft,
+                    Message = "Informacja!",
+                    Description = $"Błąd generowania rysunku: {ex.Message}",
+                    Placement = NotificationPlacement.TopRight,
                     Duration = 5
                 });
             }
-          }
 
-        foreach (var konf in zaznaczoneKonfiguracje)
-        {
-            if (!existingLinks.Any(x => x.RowIdElement == konf.RowId))
+            // =====================================================
+            // 5. ZAPIS MODELU
+            // =====================================================
+
+            HttpResponseMessage response;
+
+            if (EdytowanyModel.Id == 0)
             {
+                response = await Http.PostAsJsonAsync(
+                    apiUrl,
+                    EdytowanyModel);
 
-                nowePowiazania.Add(new KonfModeleElementy
+                if (!response.IsSuccessStatusCode)
                 {
-                    RowId = Guid.NewGuid(),
-                    RowIdSystem = Guid.Parse(SelectedSystemId),
-                    RowIdElement = konf.RowId,
-                    RowIdKonfModele = EdytowanyModel.RowId,
-                    NazwaKonfiguracji = EdytowanyModel.NazwaKonfiguracji,
-                    Typ = konf.Typ,
-                    KtoZapisal = user + " - " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
-                });
+                    await _message.Error(
+                        $"Błąd tworzenia modelu: {response.StatusCode}");
+                    return;
+                }
+
+                EdytowanyModel =
+                    await response.Content.ReadFromJsonAsync<KonfModele>();
+
+                if (EdytowanyModel == null)
+                {
+                    await _message.Error(
+                        "API nie zwróciło utworzonego modelu.");
+                    return;
+                }
+
+                Console.WriteLine("Utworzono nowy model.");
+            }
+            else
+            {
+                response = await Http.PutAsJsonAsync(
+                    $"{apiUrl}/{EdytowanyModel.Id}",
+                    EdytowanyModel);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    await _message.Error(
+                        $"Błąd aktualizacji modelu: {response.StatusCode}");
+                    return;
+                }
+
+                Console.WriteLine("Zaktualizowano istniejący model.");
             }
 
-            Console.WriteLine($"EdytowanyModel dodano nowe powiązanie dla - {konf.Nazwa}");
-        }
+            // =====================================================
+            // 6. POBIERZ ISTNIEJĄCE POWIĄZANIA
+            // =====================================================
 
-        var usunPowiazania = existingLinks?
-        .Where(x => !KonfiguracjeSystemu.Any(k => k.CzyWybrany && k.RowId == x.RowIdElement))
-        .Select(x => x.Id)
-        .ToList();
+            var existingLinks =
+                await Http.GetFromJsonAsync<List<KonfModeleElementy>>(
+                    $"api/konfmodeleelementy/powiazania/{EdytowanyModel.RowId}")
+                ?? new List<KonfModeleElementy>();
 
-        if (usunPowiazania?.Count > 0)
-        {
-            await Http.PostAsJsonAsync($"api/konfmodeleelementy/powiazania/usun", usunPowiazania);
-            Console.WriteLine($"EdytowanyModel - Usunięto powiązania o ID: {string.Join(", ", usunPowiazania)}");
-        }
+            Console.WriteLine(
+                $"Istniejące powiązania: {existingLinks.Count}");
 
-        if (nowePowiazania.Count > 0)
-        {
-            await Http.PostAsJsonAsync($"api/konfmodeleelementy/powiazania", nowePowiazania);
-            Console.WriteLine($"EdytowanyModel - Dodano nowe powiązania ilość wybranych: {nowePowiazania.Count}");
-        }
+            // Zbiór identyfikatorów aktualnie zaznaczonych elementów.
 
-        ListaModeli = await Http.GetFromJsonAsync<List<KonfModele>>(apiUrl);
+            var wybraneRowId = zaznaczoneKonfiguracje
+                .Select(k => k.RowId)
+                .ToHashSet();
 
-        czakajAzZmienie = false;
+            // =====================================================
+            // 7. PRZYGOTUJ NOWE POWIĄZANIA
+            // =====================================================
 
-        _message.Info("Dane w modelu zaktualizowano!", 3);
+            List<KonfModeleElementy> nowePowiazania = new();
 
-        PowiazanyModelPierwszyZapis = null;
+            foreach (var konf in zaznaczoneKonfiguracje)
+            {
+                bool juzIstnieje = existingLinks.Any(
+                    x => x.RowIdElement == konf.RowId);
 
-        EdytowanyModel = null;
+                if (!juzIstnieje)
+                {
+                    nowePowiazania.Add(new KonfModeleElementy
+                    {
+                        RowId = Guid.NewGuid(),
 
-        // 🔥 Przewiń na górę po zapisie (formularz zniknął, więc idziemy na górę strony)
-        await Task.Delay(100);
-        try
-        {
-            await JSRuntime.InvokeVoidAsync("PrzewinNaGore");
+                        RowIdSystem = rowIdSystemu,
+
+                        RowIdElement = konf.RowId,
+
+                        RowIdKonfModele = EdytowanyModel.RowId,
+
+                        NazwaKonfiguracji =
+                            EdytowanyModel.NazwaKonfiguracji,
+
+                        Typ = konf.Typ,
+
+                        KtoZapisal =
+                            user + " - " +
+                            DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+                    });
+
+                    Console.WriteLine(
+                        $"NOWE POWIĄZANIE: {konf.Nazwa}");
+                }
+                else
+                {
+                    Console.WriteLine(
+                        $"POWIĄZANIE JUŻ ISTNIEJE: {konf.Nazwa}");
+                }
+            }
+
+            // =====================================================
+            // 8. PRZYGOTUJ POWIĄZANIA DO USUNIĘCIA
+            // =====================================================
+
+            var usunPowiazania = existingLinks
+                .Where(x => !wybraneRowId.Contains(x.RowIdElement))
+                .Select(x => x.Id)
+                .ToList();
+
+            // =====================================================
+            // 9. USUWANIE ODZNACZONYCH POWIĄZAŃ
+            // =====================================================
+
+            if (usunPowiazania.Count > 0)
+            {
+                var deleteResponse = await Http.PostAsJsonAsync(
+                    "api/konfmodeleelementy/powiazania/usun",
+                    usunPowiazania);
+
+                if (!deleteResponse.IsSuccessStatusCode)
+                {
+                    await _message.Error(
+                        $"Błąd usuwania powiązań: {deleteResponse.StatusCode}");
+                    return;
+                }
+
+                Console.WriteLine(
+                    $"USUNIĘTO POWIĄZANIA: {usunPowiazania.Count}");
+            }
+
+            // =====================================================
+            // 10. DODAWANIE NOWYCH POWIĄZAŃ
+            // =====================================================
+
+            if (nowePowiazania.Count > 0)
+            {
+                var addResponse = await Http.PostAsJsonAsync(
+                    "api/konfmodeleelementy/powiazania",
+                    nowePowiazania);
+
+                if (!addResponse.IsSuccessStatusCode)
+                {
+                    await _message.Error(
+                        $"Błąd dodawania powiązań: {addResponse.StatusCode}");
+                    return;
+                }
+
+                Console.WriteLine(
+                    $"DODANO NOWE POWIĄZANIA: {nowePowiazania.Count}");
+            }
+
+            // =====================================================
+            // 11. ODŚWIEŻ LISTĘ MODELI
+            // =====================================================
+
+            ListaModeli =
+                await Http.GetFromJsonAsync<List<KonfModele>>(apiUrl);
+
+            Console.WriteLine(
+                "ZAPIS ZAKOŃCZONY PRAWIDŁOWO.");
+
+            _message.Info(
+                "Dane modelu oraz powiązania zostały zaktualizowane!",
+                3);
+
+            EdytowanyModel = null;
+
+            PokazanyModelRowId = null;
+
+            WybralesElement = "";
+
+            await Task.Delay(100);
+
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("PrzewinNaGore");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine(
+                    $"Błąd przewijania: {ex.Message}");
+            }
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Błąd przewijania na górę: {ex.Message}");
+            Console.WriteLine(
+                $"BŁĄD ZAPISU: {ex.Message}\n{ex.StackTrace}");
+
+            await _message.Error(
+                $"Wystąpił błąd podczas zapisywania: {ex.Message}");
+        }
+        finally
+        {
+            czakajAzZmienie = false;
+
+            StateHasChanged();
         }
     }
 
