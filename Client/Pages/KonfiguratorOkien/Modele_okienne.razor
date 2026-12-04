@@ -4580,12 +4580,16 @@
     /// Znajduje region typu WIELOKĄT (dla pozostałych kształtów) - szuka regionów z 3+ wierzchołkami
     /// </summary>
 
+
     private ShapeRegion? FindPolygonRegionAtPosition(
         double x,
         double y,
         bool tylkoRama)
     {
-        // 1. Wybór właściwej kolekcji
+        // ---------------------------------------------------------
+        // 1. WYBIERZ KOLEKCJĘ REGIONÓW
+        // ---------------------------------------------------------
+
         var regionsToCheck = tylkoRama
             ? _regionsDualRama
             : _regionsSkrzydlo;
@@ -4601,95 +4605,207 @@
 
         _logger.LogDebug(
             "FindPolygonRegionAtPosition: Sprawdzam {Liczba} regionów. tylkoRama={TylkoRama}",
-            regionsToCheck.Count,
+            regionsToCheck.Count(),
             tylkoRama);
 
-        // 2. Sprawdzenie regionów
-        foreach (var region in regionsToCheck)
+        // ---------------------------------------------------------
+        // 2. POMOCNICZE DOPASOWANIE GENERATOR STATE
+        // ---------------------------------------------------------
+
+        bool CzyIstniejeStanRamy(string? regionId)
         {
-            if (region.Wierzcholki == null ||
-                region.Wierzcholki.Count < 3)
-                continue;
-
-            // Przy wyszukiwaniu ramy wymagamy stanu GeneratorState
-            if (tylkoRama)
+            if (string.IsNullOrWhiteSpace(regionId) ||
+                _generatorStates == null)
             {
-                var stan = _generatorStates?.Values.FirstOrDefault(gs =>
-                    gs != null &&
-                    gs.CzyElementJestRama &&
-                    (
-                        gs.IdRegion == region.Id ||
-                        gs.IdRegion?.StartsWith(
-                            region.Id + "R|",
-                            StringComparison.OrdinalIgnoreCase) == true
-                    ));
-
-                if (stan == null)
-                {
-                    _logger.LogDebug(
-                        "Znaleziono region ramy pod kursorem: {Id}",
-                        region.Id);
-
-                    return region;
-                }
-
-                // Przepisujemy pełny identyfikator stanu do zwracanego regionu
-                region.Id = stan.IdRegion;
-
-                _logger.LogDebug(
-                    "Dopasowano region ramy: {RegionId}",
-                    region.Id);
+                return false;
             }
 
-            // 3. Bounding Box
-            double minX = region.Wierzcholki.Min(p => p.X);
-            double maxX = region.Wierzcholki.Max(p => p.X);
-            double minY = region.Wierzcholki.Min(p => p.Y);
-            double maxY = region.Wierzcholki.Max(p => p.Y);
+            string id = regionId.Trim();
 
-            bool inBoundingBox =
-                x >= minX && x <= maxX &&
-                y >= minY && y <= maxY;
-
-            if (!inBoundingBox)
-                continue;
-
-            // 4. Punkt wewnątrz wielokąta
-            if (IsPointInPolygon(region.Wierzcholki, x, y))
+            // Dokładny klucz
+            if (_generatorStates.TryGetValue(id, out var direct) &&
+                direct != null)
             {
-                _logger.LogDebug(
-                    "Znaleziono region (wnętrze): {RegionId}",
-                    region.Id);
-
-                return region;
+                return direct.CzyElementJestRama ||
+                       direct.IdRegion?.Contains(
+                           "R|",
+                           StringComparison.OrdinalIgnoreCase) == true;
             }
 
-            // 5. Punkt blisko krawędzi
-            double tolerance = 4 / Math.Max(_aktywnaSkala, 0.001);
+            // Klucz ramy: GUID|0 -> GUIDR|0
+            string? kluczRamy = WstawRDoKlucza(id);
 
-            for (int i = 0; i < region.Wierzcholki.Count; i++)
+            if (kluczRamy != null &&
+                _generatorStates.TryGetValue(kluczRamy, out var stanRamy) &&
+                stanRamy != null)
             {
-                var a = region.Wierzcholki[i];
-                var b = region.Wierzcholki[
-                    (i + 1) % region.Wierzcholki.Count];
-
-                if (IsPointNearLine(
-                    x, y,
-                    a.X, a.Y,
-                    b.X, b.Y,
-                    tolerance))
-                {
-                    _logger.LogDebug(
-                        "Znaleziono region (krawędź): {RegionId}",
-                        region.Id);
-
-                    return region;
-                }
+                return true;
             }
+
+            // Szukanie po IdRegion
+            return _generatorStates.Any(kvp =>
+                kvp.Value != null &&
+                kvp.Value.CzyElementJestRama &&
+                (
+                    string.Equals(
+                        kvp.Value.IdRegion,
+                        id,
+                        StringComparison.OrdinalIgnoreCase)
+                    ||
+                    string.Equals(
+                        kvp.Value.IdRegion,
+                        kluczRamy,
+                        StringComparison.OrdinalIgnoreCase)
+                ));
         }
 
+        // ---------------------------------------------------------
+        // 3. SPRAWDZANIE GEOMETRII
+        // ---------------------------------------------------------
+
+        foreach (var originalRegion in regionsToCheck)
+        {
+            if (originalRegion == null)
+                continue;
+
+            // Przy wyszukiwaniu ram sprawdzamy tylko regiony ramowe.
+            // Nie wymagamy jednak flagi CzyElementJestRama,
+            // ponieważ może ona nie być jeszcze ustawiona.
+            if (tylkoRama)
+            {
+                if (!CzyIstniejeStanRamy(originalRegion.Id))
+                {
+                    _logger.LogDebug(
+                        "FindPolygonRegionAtPosition: region {Id} pominięty - brak odpowiadającego stanu ramy.",
+                        originalRegion.Id);
+
+                    continue;
+                }
+            }
+
+            var region = originalRegion;
+
+            if (region.Polygon == null || region.Polygon.Count < 3)
+            {
+                _logger.LogDebug(
+                    "FindPolygonRegionAtPosition: region {Id} ma nieprawidłowy polygon.",
+                    region.Id);
+
+                continue;
+            }
+
+            _logger.LogDebug(
+                "FindPolygonRegionAtPosition: sprawdzam region {Id}, punktów polygonu={LiczbaPunktow}",
+                region.Id,
+                region.Polygon.Count);
+
+            // -----------------------------------------------------
+            // 4. SPRAWDŹ BOUNDING BOX
+            // -----------------------------------------------------
+
+            double minX = region.Polygon.Min(p => p.X);
+            double maxX = region.Polygon.Max(p => p.X);
+            double minY = region.Polygon.Min(p => p.Y);
+            double maxY = region.Polygon.Max(p => p.Y);
+
+            const double tolerancja = 1.0;
+
+            if (x < minX - tolerancja ||
+                x > maxX + tolerancja ||
+                y < minY - tolerancja ||
+                y > maxY + tolerancja)
+            {
+                _logger.LogDebug(
+                    "FindPolygonRegionAtPosition: punkt poza bounding box regionu {Id}.",
+                    region.Id);
+
+                continue;
+            }
+
+            // -----------------------------------------------------
+            // 5. SPRAWDŹ PUNKT WEWNĄTRZ POLYGONU
+            // -----------------------------------------------------
+
+            bool wewnatrz = IsPointInPolygon(
+                x,
+                y,
+                region.Polygon);
+
+            if (!wewnatrz)
+            {
+                _logger.LogDebug(
+                    "FindPolygonRegionAtPosition: punkt poza polygonem {Id}.",
+                    region.Id);
+
+                // Sprawdź jeszcze, czy punkt leży na krawędzi.
+                bool naKrawedzi = false;
+
+                for (int i = 0; i < region.Polygon.Count; i++)
+                {
+                    var a = region.Polygon[i];
+                    var b = region.Polygon[
+                        (i + 1) % region.Polygon.Count];
+
+                    double dx = b.X - a.X;
+                    double dy = b.Y - a.Y;
+
+                    double dlugoscKwadrat =
+                        dx * dx + dy * dy;
+
+                    if (dlugoscKwadrat < 0.000001)
+                        continue;
+
+                    double t =
+                        ((x - a.X) * dx + (y - a.Y) * dy)
+                        / dlugoscKwadrat;
+
+                    t = Math.Clamp(t, 0.0, 1.0);
+
+                    double najblizszyX = a.X + t * dx;
+                    double najblizszyY = a.Y + t * dy;
+
+                    double odleglosc = Math.Sqrt(
+                        Math.Pow(x - najblizszyX, 2) +
+                        Math.Pow(y - najblizszyY, 2));
+
+                    if (odleglosc <= tolerancja)
+                    {
+                        naKrawedzi = true;
+                        break;
+                    }
+                }
+
+                if (!naKrawedzi)
+                    continue;
+            }
+
+            // -----------------------------------------------------
+            // 6. REGION ZOSTAŁ ZNALEZIONY
+            // -----------------------------------------------------
+
+            _logger.LogDebug(
+                "FindPolygonRegionAtPosition: znaleziono region ({Typ}). Id={Id}",
+                wewnatrz ? "wnętrze" : "krawędź",
+                region.Id);
+
+            // Nie zmieniamy oryginalnego obiektu w kolekcji.
+            var wynik = region.Clone();
+
+            // W przypadku wyszukiwania ramy oznaczamy region jako ramę.
+            if (tylkoRama)
+            {
+                wynik.Rama = true;
+            }
+
+            return wynik;
+        }
+
+        // ---------------------------------------------------------
+        // 7. NIE ZNALEZIONO REGIONU
+        // ---------------------------------------------------------
+
         _logger.LogDebug(
-            "Nie znaleziono regionu. tylkoRama={TylkoRama}",
+            "FindPolygonRegionAtPosition: Nie znaleziono regionu. tylkoRama={TylkoRama}",
             tylkoRama);
 
         return null;
