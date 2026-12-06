@@ -391,14 +391,11 @@
     }
 
     .canvas-container {
-        width: 100% !important;
-        height: 100% !important;
-        max-width: 100%;
-        max-height: 100%;
+        width: 100%;
+        height: 100%;
         padding: 0 !important;
         border: 0 !important;
         background: transparent !important;
-        border-radius: 0;
         display: flex;
         justify-content: center;
         align-items: center;
@@ -406,7 +403,9 @@
         position: relative;
         box-sizing: border-box;
         pointer-events: none;
-        will-change: transform;
+        /* Nie wymuszamy dodatkowych warstw GPU */
+        will-change: auto;
+        transform: none;
     }
 
     canvas {
@@ -415,7 +414,8 @@
         height: 100% !important;
         background-color: #f5f6f8 !important;
         image-rendering: auto;
-        transform: translateZ(0);
+        /* Bez wymuszania osobnej warstwy GPU */
+        transform: none;
         box-shadow: inset 0 0 0 1px rgba(0,0,0,.14);
     }
 
@@ -864,6 +864,48 @@
         };
     };
 
+        window.cadCanvasDiagnostics = {
+        attach: function () {
+
+            const canvas = document.querySelector(
+                '.display-window canvas'
+            );
+
+            if (!canvas) {
+                console.warn("CAD: Nie znaleziono canvas");
+                return;
+            }
+
+            if (canvas.dataset.diagnosticsAttached === "true")
+                return;
+
+            canvas.dataset.diagnosticsAttached = "true";
+
+            canvas.addEventListener("contextlost", function (e) {
+                console.error(
+                    "CAD: UTRATA KONTEKSTU CANVAS",
+                    e
+                );
+            });
+
+            canvas.addEventListener("contextrestored", function () {
+                console.warn(
+                    "CAD: KONTEKST CANVAS ZOSTAŁ PRZYWRÓCONY"
+                );
+            });
+
+            console.info(
+                "CAD: Diagnostyka canvas aktywna",
+                {
+                    width: canvas.width,
+                    height: canvas.height,
+                    clientWidth: canvas.clientWidth,
+                    clientHeight: canvas.clientHeight
+                }
+            );
+        }
+    };
+
 </script>
 
 <!-- Nagłówek Skypty są zapisane w pliku \JS\canvasHelpers.js i podpięte w index.html wyłączone!!!-->
@@ -1036,12 +1078,11 @@
         else
         {
             <!-- Canvas -->
-            <Spin Spinning="_czekajNaZaladowanie" Delay="25"
-                  Style="@($"width:250px; height:250px")">
-                <div class="canvas-container" style="padding:0px;background-color: transparent;border: 0px; will-change: transform; transform: translateZ(0)">
-                    <BECanvas @ref="CanvasRef" Width="@CanvasWidth" Height="@CanvasHeight" />
-                </div>
-            </Spin>
+
+            <div class="canvas-container" style="padding:0px;background-color: transparent;border: 0px; will-change: transform; transform: translateZ(0)">
+                <BECanvas @ref="CanvasRef" Width="@CanvasWidth" Height="@CanvasHeight" />
+            </div>
+           
         }
     </div>
 
@@ -2144,6 +2185,8 @@
                 _isInitialized = true;
 
                 _logger.LogDebug("✅ Canvas zainicjalizowany!");
+
+                await JS.InvokeVoidAsync("cadCanvasDiagnostics.attach");
             }
             catch (Exception ex)
             {
@@ -2711,7 +2754,7 @@
     {
         // Nie zmieniaj listy ksztalty – dane są już w niej zaktualizowane przez binding
         edytowanyId = "";
-        await RenderFrame(false);
+        await RenderFrameSafe(false);
     }
 
 
@@ -3553,7 +3596,7 @@
                 return;
 
             // 3. Tekstury, profile, opisy i oznaczenia.
-            await RenderFrame();
+            await RenderFrameSafe();
 
             if (_disposed)
                 return;
@@ -3706,6 +3749,7 @@
         await ZmienWymiaryOkna(true);
         // await FitShapesToDisplayWindow();
         await OnlyRestrykcje();
+
         //await Task.Delay(10);
         //await ApplyZoom();
     }
@@ -3805,8 +3849,8 @@
                 * 0.90 = 10% marginesu.
                  */
 
-                double scaleX =
-                    CanvasWidth / shapesWidth;
+                                double scaleX =
+                                    CanvasWidth / shapesWidth;
 
                 double scaleY =
                     CanvasHeight / shapesHeight;
@@ -4218,7 +4262,7 @@
 
     private async Task OnMouseMove(MouseEventArgs e)
     {
-        if (CanvasRef == null || _constWlasciwosciOkna) return;
+        if (CanvasRef == null || _constWlasciwosciOkna || _czekajNaZaladowanie) return;
 
         var rect = await JS.InvokeAsync<DOMRect>("getCanvasBoundingRect", CanvasRef.CanvasReference);
 
@@ -4312,12 +4356,12 @@
         if (SelectedModelType == "Rama" || SelectedModelType == "Słupek stały") tylkoRama = true;
 
         // 🔍 Znajdź region, w który kliknięto
-        ShapeRegion region = FindPolygonRegionAtPosition(modelX, modelY, tylkoRama);
+        ShapeRegion region = await FindPolygonRegionAtPosition(modelX, modelY, tylkoRama);
         ShapeRegion regionOnlyline = null;
 
         if (SelectedModelType == "Słupek stały")
         {
-            regionOnlyline = FindLineRegionAtPosition(modelX, modelY, true);
+            regionOnlyline = await FindLineRegionAtPosition(modelX, modelY, true);
         }
 
 
@@ -4505,7 +4549,7 @@
     /// <summary>
     /// Znajduje region typu LINIA (dla słupka stałego) - szuka tylko regionów z 2 wierzchołkami
     /// </summary>
-    private ShapeRegion? FindLineRegionAtPosition(
+    private async Task<ShapeRegion?> FindLineRegionAtPosition(
     double x,
     double y,
     bool tylkoRama)
@@ -4579,238 +4623,79 @@
     /// <summary>
     /// Znajduje region typu WIELOKĄT (dla pozostałych kształtów) - szuka regionów z 3+ wierzchołkami
     /// </summary>
-
-
-    private ShapeRegion? FindPolygonRegionAtPosition(
-        double x,
-        double y,
-        bool tylkoRama)
+    private async Task<ShapeRegion?> FindPolygonRegionAtPosition(double x, double y, bool tylkoRama)
     {
-        // ---------------------------------------------------------
-        // 1. WYBIERZ KOLEKCJĘ REGIONÓW
-        // ---------------------------------------------------------
-
-        var regionsToCheck = tylkoRama
-            ? _regionsDualRama
-            : _regionsSkrzydlo;
-
-        if (regionsToCheck == null || !regionsToCheck.Any())
+        if (_regionsDualRama == null || !_regionsDualRama.Any() ||
+            _regionsSkrzydlo == null || !_regionsSkrzydlo.Any())
         {
-            _logger.LogDebug(
-                "FindPolygonRegionAtPosition: brak regionów. tylkoRama={TylkoRama}",
-                tylkoRama);
-
+            _logger.LogDebug("❌ Brak regionów do sprawdzenia!");
             return null;
         }
 
-        _logger.LogDebug(
-            "FindPolygonRegionAtPosition: Sprawdzam {Liczba} regionów. tylkoRama={TylkoRama}",
-            regionsToCheck.Count(),
-            tylkoRama);
+        var regionsToCheck = tylkoRama ? _regionsDualRama : _regionsSkrzydlo;
+        _logger.LogDebug($"🔍 FindPolygonRegionAtPosition: Sprawdzam {regionsToCheck.Count} regionów");
+        _logger.LogDebug($"🔍 Punkt: X={x:F2}, Y={y:F2}, tylkoRama={tylkoRama}");
 
-        // ---------------------------------------------------------
-        // 2. POMOCNICZE DOPASOWANIE GENERATOR STATE
-        // ---------------------------------------------------------
-
-        bool CzyIstniejeStanRamy(string? regionId)
+        foreach (var region in regionsToCheck)
         {
-            if (string.IsNullOrWhiteSpace(regionId) ||
-                _generatorStates == null)
+            // Sprawdzamy TYLKO regiony z 3+ wierzchołkami (wielokąty)
+            if (region.Wierzcholki == null || region.Wierzcholki.Count < 3)
             {
-                return false;
-            }
-
-            string id = regionId.Trim();
-
-            // Dokładny klucz
-            if (_generatorStates.TryGetValue(id, out var direct) &&
-                direct != null)
-            {
-                return direct.CzyElementJestRama ||
-                       direct.IdRegion?.Contains(
-                           "R|",
-                           StringComparison.OrdinalIgnoreCase) == true;
-            }
-
-            // Klucz ramy: GUID|0 -> GUIDR|0
-            string? kluczRamy = WstawRDoKlucza(id);
-
-            if (kluczRamy != null &&
-                _generatorStates.TryGetValue(kluczRamy, out var stanRamy) &&
-                stanRamy != null)
-            {
-                return true;
-            }
-
-            // Szukanie po IdRegion
-            return _generatorStates.Any(kvp =>
-                kvp.Value != null &&
-                kvp.Value.CzyElementJestRama &&
-                (
-                    string.Equals(
-                        kvp.Value.IdRegion,
-                        id,
-                        StringComparison.OrdinalIgnoreCase)
-                    ||
-                    string.Equals(
-                        kvp.Value.IdRegion,
-                        kluczRamy,
-                        StringComparison.OrdinalIgnoreCase)
-                ));
-        }
-
-        // ---------------------------------------------------------
-        // 3. SPRAWDZANIE GEOMETRII
-        // ---------------------------------------------------------
-
-        foreach (var originalRegion in regionsToCheck)
-        {
-            if (originalRegion == null)
                 continue;
+            }
 
-            // Przy wyszukiwaniu ram sprawdzamy tylko regiony ramowe.
-            // Nie wymagamy jednak flagi CzyElementJestRama,
-            // ponieważ może ona nie być jeszcze ustawiona.
-            if (tylkoRama)
+            _logger.LogDebug($"🟢 Test wielokąta {region.Id}: Typ={region.TypKsztaltu}, Wierzchołki={region.Wierzcholki.Count}");
+
+            // Bounding box (optymalizacja)
+            double minX = region.Wierzcholki.Min(p => p.X);
+            double maxX = region.Wierzcholki.Max(p => p.X);
+            double minY = region.Wierzcholki.Min(p => p.Y);
+            double maxY = region.Wierzcholki.Max(p => p.Y);
+
+            _logger.LogDebug($"   BoundingBox: X[{minX:F2}–{maxX:F2}], Y[{minY:F2}–{maxY:F2}]");
+
+            bool inBoundingBox = (x >= minX && x <= maxX && y >= minY && y <= maxY);
+            _logger.LogDebug($"   Punkt w bounding box? {inBoundingBox}");
+
+            if (!inBoundingBox)
             {
-                if (!CzyIstniejeStanRamy(originalRegion.Id))
-                {
-                    _logger.LogDebug(
-                        "FindPolygonRegionAtPosition: region {Id} pominięty - brak odpowiadającego stanu ramy.",
-                        originalRegion.Id);
+                _logger.LogDebug($"   ⏭️ Pomijam - punkt poza bounding box");
+                continue;
+            }
 
-                    continue;
+            // 1️⃣ Test: punkt w wielokącie
+            if (IsPointInPolygon(region.Wierzcholki, x, y))
+            {
+                _logger.LogDebug($"✅ Znaleziono region (wnętrze): {region.Id}");
+                return region;
+            }
+
+            // 2️⃣ Test: punkt blisko krawędzi
+            _logger.LogDebug($"   Testuję krawędzie...");
+            for (int i = 0; i < region.Wierzcholki.Count; i++)
+            {
+                var a = region.Wierzcholki[i];
+                var b = region.Wierzcholki[(i + 1) % region.Wierzcholki.Count];
+
+                double tolerance = 4 / _aktywnaSkala;
+
+                if (IsPointNearLine(
+                    x, y,
+                    a.X, a.Y,
+                    b.X, b.Y,
+                    tolerance))
+                {
+                    _logger.LogDebug($"✅ Znaleziono region (krawędź): {region.Id}");
+                    return region;
                 }
             }
 
-            var region = originalRegion;
-
-            if (region.Polygon == null || region.Polygon.Count < 3)
-            {
-                _logger.LogDebug(
-                    "FindPolygonRegionAtPosition: region {Id} ma nieprawidłowy polygon.",
-                    region.Id);
-
-                continue;
-            }
-
-            _logger.LogDebug(
-                "FindPolygonRegionAtPosition: sprawdzam region {Id}, punktów polygonu={LiczbaPunktow}",
-                region.Id,
-                region.Polygon.Count);
-
-            // -----------------------------------------------------
-            // 4. SPRAWDŹ BOUNDING BOX
-            // -----------------------------------------------------
-
-            double minX = region.Polygon.Min(p => p.X);
-            double maxX = region.Polygon.Max(p => p.X);
-            double minY = region.Polygon.Min(p => p.Y);
-            double maxY = region.Polygon.Max(p => p.Y);
-
-            const double tolerancja = 1.0;
-
-            if (x < minX - tolerancja ||
-                x > maxX + tolerancja ||
-                y < minY - tolerancja ||
-                y > maxY + tolerancja)
-            {
-                _logger.LogDebug(
-                    "FindPolygonRegionAtPosition: punkt poza bounding box regionu {Id}.",
-                    region.Id);
-
-                continue;
-            }
-
-            // -----------------------------------------------------
-            // 5. SPRAWDŹ PUNKT WEWNĄTRZ POLYGONU
-            // -----------------------------------------------------
-
-            bool wewnatrz = IsPointInPolygon(
-                x,
-                y,
-                region.Polygon);
-
-            if (!wewnatrz)
-            {
-                _logger.LogDebug(
-                    "FindPolygonRegionAtPosition: punkt poza polygonem {Id}.",
-                    region.Id);
-
-                // Sprawdź jeszcze, czy punkt leży na krawędzi.
-                bool naKrawedzi = false;
-
-                for (int i = 0; i < region.Polygon.Count; i++)
-                {
-                    var a = region.Polygon[i];
-                    var b = region.Polygon[
-                        (i + 1) % region.Polygon.Count];
-
-                    double dx = b.X - a.X;
-                    double dy = b.Y - a.Y;
-
-                    double dlugoscKwadrat =
-                        dx * dx + dy * dy;
-
-                    if (dlugoscKwadrat < 0.000001)
-                        continue;
-
-                    double t =
-                        ((x - a.X) * dx + (y - a.Y) * dy)
-                        / dlugoscKwadrat;
-
-                    t = Math.Clamp(t, 0.0, 1.0);
-
-                    double najblizszyX = a.X + t * dx;
-                    double najblizszyY = a.Y + t * dy;
-
-                    double odleglosc = Math.Sqrt(
-                        Math.Pow(x - najblizszyX, 2) +
-                        Math.Pow(y - najblizszyY, 2));
-
-                    if (odleglosc <= tolerancja)
-                    {
-                        naKrawedzi = true;
-                        break;
-                    }
-                }
-
-                if (!naKrawedzi)
-                    continue;
-            }
-
-            // -----------------------------------------------------
-            // 6. REGION ZOSTAŁ ZNALEZIONY
-            // -----------------------------------------------------
-
-            _logger.LogDebug(
-                "FindPolygonRegionAtPosition: znaleziono region ({Typ}). Id={Id}",
-                wewnatrz ? "wnętrze" : "krawędź",
-                region.Id);
-
-            // Nie zmieniamy oryginalnego obiektu w kolekcji.
-            var wynik = region.Clone();
-
-            // W przypadku wyszukiwania ramy oznaczamy region jako ramę.
-            if (tylkoRama)
-            {
-                wynik.Rama = true;
-            }
-
-            return wynik;
+            _logger.LogDebug($"   ❌ Punkt nie jest wewnątrz ani na krawędzi");
         }
 
-        // ---------------------------------------------------------
-        // 7. NIE ZNALEZIONO REGIONU
-        // ---------------------------------------------------------
-
-        _logger.LogDebug(
-            "FindPolygonRegionAtPosition: Nie znaleziono regionu. tylkoRama={TylkoRama}",
-            tylkoRama);
-
+        _logger.LogDebug("❌ Nie znaleziono regionu-wielokąta");
         return null;
     }
-
 
     /// <summary>
     /// Pomocnicza metoda do obliczania odległości punktu od linii
@@ -5104,25 +4989,54 @@
 
     private async Task PrzypiszSzybeDoRegionu(double modelX, double modelY)
     {
-        if (WybranyPakietSzybowy == null)
+        if (WybranyPakietSzybowy == null || _generatorStates == null)
             return;
 
         // ---------------------------------------------------------
         // 1. ZNAJDŹ REGION POD KURSOREM
         // ---------------------------------------------------------
 
-        ShapeRegion? region = FindPolygonRegionAtPosition(
-            modelX,
-            modelY,
-            tylkoRama: false);
+        // ---------------------------------------------------------
+        // 1. WYBIERZ KOLEKCJĘ REGIONÓW NA PODSTAWIE GENERATORSTATES
+        // ---------------------------------------------------------
 
-        if (region == null)
+        bool saStanyGeneratorow = _generatorStates != null &&
+                                 _generatorStates.Count > 0;
+
+        // Sprawdź, czy istnieje przynajmniej jeden stan skrzydła.
+        bool istniejeStanSkrzydla = saStanyGeneratorow &&
+            _generatorStates.Values.Any(gs =>
+                gs != null &&
+                !gs.CzyElementJestRama);
+
+        // Sprawdź, czy istnieje przynajmniej jeden stan ramy.
+        bool istniejeStanRamy = saStanyGeneratorow &&
+            _generatorStates.Values.Any(gs =>
+                gs != null &&
+                gs.CzyElementJestRama);
+
+        ShapeRegion? region = null;
+
+        if (istniejeStanSkrzydla)
         {
-            // Fallback: sprawdź regiony ramy, w tym ramy FIX
-            region = FindPolygonRegionAtPosition(
+            // Są stany skrzydeł – szukamy wyłącznie w regionach skrzydeł.
+            region = await FindPolygonRegionAtPosition(
+                modelX,
+                modelY,
+                tylkoRama: false);
+        }
+        else if (istniejeStanRamy)
+        {
+            // Są wyłącznie stany ram – szukamy wyłącznie w regionach ramy.
+            region = await FindPolygonRegionAtPosition(
                 modelX,
                 modelY,
                 tylkoRama: true);
+        }
+        else
+        {
+            _logger.LogWarning(
+                "PrzypiszSzybeDoRegionu: Brak rozpoznanych stanów ramy i skrzydła.");
         }
 
         if (region == null)
@@ -5279,6 +5193,17 @@
 
         if (gs == null || znalezionyKlucz == null)
         {
+
+            foreach(var test in _generatorStates)
+            {
+
+                _logger.LogDebug(
+                    "PrzypiszSzybeDoRegionu: {test.Value?.IdRegion?.Trim()}, Klucz={test.Key?.Trim()}, CzyElementJestRama={test.Value?.Rama}",
+                    test.Value?.IdRegion?.Trim(),
+                    test.Key?.Trim(),
+                    test.Value?.Rama);
+            }
+
             _logger.LogWarning(
                 "PrzypiszSzybeDoRegionu: brak GeneratorState dla regionId={RegionId}. Dostępne klucze: [{Klucze}]",
                 regionId,
@@ -10919,10 +10844,34 @@
         return (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
     }
 
+    private readonly SemaphoreSlim _renderSemaphore = new(1, 1);
+
+    private async Task RenderFrameSafe(bool calculate = true)
+    {
+        if (_disposed || _context == null)
+            return;
+
+        if (!await _renderSemaphore.WaitAsync(0))
+            return;
+
+        try
+        {
+            await RenderFrameAll(calculate);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Błąd RenderFrameSafe");
+        }
+        finally
+        {
+            _renderSemaphore.Release();
+        }
+    }
+
     bool czekajGlobalnie = false;
 
 
-    private async Task RenderFrame(bool calculate = true)
+    private async Task RenderFrameAll(bool calculate = true)
     {
         bool stanZapisany = false;
 
@@ -11168,46 +11117,6 @@
             await _context.ScaleAsync(_aktywnaSkala, _aktywnaSkala);
 
             // ============================================================
-            // PRZEBIEG 1: kreskowane tło dla regionów BEZ pakietu szybowego
-            // ============================================================
-            int zakreskowane = 0;
-
-            foreach (var kvp in _generatorStates)
-            {
-                if (_disposed) break;
-
-                var gs = kvp.Value;
-                if (gs == null) continue;
-
-                // Kreskujemy TYLKO regiony bez szyby
-                if (gs.SzybyNaRegion != null) continue;
-
-                // OPCJA: odkomentuj, aby kreskować tylko skrzydła (pomijać ramy)
-                // if (gs.Rama) continue;
-
-                var generator = gs.Generator;
-                if (generator == null) continue;
-
-                var punktyILuki = generator.liniaSzkleniaKonturZLukami;
-                if (punktyILuki == null || punktyILuki.Count < 3) continue;
-
-                var punkty = generator.liniaSzkleniaKontur;
-                if (punkty == null || punkty.Count < 3) continue;
-                if (punkty.Any(p => p.X <= 1 || p.Y <= 1)) continue;
-
-                if (!oknaMogaBycLukowe)
-                {
-                    await RysujKreskowaneTlo(punkty);
-                }
-                else
-                {
-                    await RysujKreskowaneTloContour(punktyILuki);
-                }
-
-                zakreskowane++;
-            }
-
-            // ============================================================
             // PRZEBIEG 2: właściwe szyby dla regionów Z pakietem
             // ============================================================
             int narysowane = 0;
@@ -11255,8 +11164,8 @@
             }
 
             _logger.LogDebug(
-                "Szyby: narysowane={Narysowane}, kreskowane={Kreskowane}, pominięte={Pominiete}, ogółem={Wszystkie}.",
-                narysowane, zakreskowane, pominiete, _generatorStates.Count);
+                "Szyby: narysowane={Narysowane}, pominięte={Pominiete}, ogółem={Wszystkie}.",
+                narysowane, pominiete, _generatorStates.Count);
         }
         catch (Exception ex)
         {
@@ -11273,180 +11182,48 @@
     }
 
     /// <summary>
-/// Oblicza środek ciężkości (centroid) wielokąta z listy punktów.
-/// Dla wypukłych kształtów wynik ZAWSZE leży wewnątrz.
-/// </summary>
-private static XPoint ObliczSrodekCiezkosci(List<XPoint> punkty)
-{
-    if (punkty == null || punkty.Count == 0)
-        return new XPoint(0, 0);
-
-    if (punkty.Count < 3)
-    {
-        return new XPoint(
-            punkty.Average(p => p.X),
-            punkty.Average(p => p.Y));
-    }
-
-    double sumaPola = 0;
-    double sumaX = 0;
-    double sumaY = 0;
-
-    for (int i = 0; i < punkty.Count; i++)
-    {
-        var a = punkty[i];
-        var b = punkty[(i + 1) % punkty.Count];
-        double cross = a.X * b.Y - b.X * a.Y;
-        sumaPola += cross;
-        sumaX += (a.X + b.X) * cross;
-        sumaY += (a.Y + b.Y) * cross;
-    }
-
-    sumaPola /= 2.0;
-
-    if (Math.Abs(sumaPola) < 1e-9)
-    {
-        // Zdegenerowany wielokąt – fallback na średnią
-        return new XPoint(
-            punkty.Average(p => p.X),
-            punkty.Average(p => p.Y));
-    }
-
-    return new XPoint(
-        sumaX / (6.0 * sumaPola),
-        sumaY / (6.0 * sumaPola));
-}
-
-    /// <summary>
-    /// Rysuje skośne kreskowanie (hatch) wewnątrz wielokąta.
-    /// Używane dla regionów BEZ przypisanego pakietu szybowego.
+    /// Oblicza środek ciężkości (centroid) wielokąta z listy punktów.
+    /// Dla wypukłych kształtów wynik ZAWSZE leży wewnątrz.
     /// </summary>
-    private async Task RysujKreskowaneTlo(List<XPoint> punkty)
+    private static XPoint ObliczSrodekCiezkosci(List<XPoint> punkty)
     {
-        if (_context == null || punkty == null || punkty.Count < 3)
-            return;
+        if (punkty == null || punkty.Count == 0)
+            return new XPoint(0, 0);
 
-        // 1. Ścieżka do clip() – wielokąt
-        await _context.BeginPathAsync();
-        await _context.MoveToAsync(punkty[0].X, punkty[0].Y);
-        for (int i = 1; i < punkty.Count; i++)
-            await _context.LineToAsync(punkty[i].X, punkty[i].Y);
-        await _context.ClosePathAsync();
-
-        // 2. Ustaw clip – wszystko dalsze rysowanie tylko wewnątrz wielokąta
-        await _context.ClipAsync();
-
-        // 3. Tło (lekko niebieskawe)
-        await _context.SetFillStyleAsync("rgba(180, 200, 220, 0.18)");
-        await _context.FillRectAsync(
-            punkty.Min(p => p.X), punkty.Min(p => p.Y),
-            punkty.Max(p => p.X) - punkty.Min(p => p.X),
-            punkty.Max(p => p.Y) - punkty.Min(p => p.Y));
-
-        // 4. Skośne linie
-        await RysujSkosneLinie(
-            punkty.Min(p => p.X), punkty.Min(p => p.Y),
-            punkty.Max(p => p.X), punkty.Max(p => p.Y));
-
-        // 5. Przywróć kontekst (bez clip)
-        await _context.RestoreAsync();
-    }
-
-    private async Task RysujKreskowaneTloContour(List<ContourSegment> kontur)
-    {
-        if (_context == null || kontur == null || kontur.Count < 2)
-            return;
-
-        // 1. Zbuduj ścieżkę z łukami
-        await _context.BeginPathAsync();
-
-        bool pierwszy = true;
-        foreach (var seg in kontur)
+        if (punkty.Count < 3)
         {
-            if (pierwszy)
-            {
-                await _context.MoveToAsync(seg.Start.X, seg.Start.Y);
-                pierwszy = false;
-            }
-
-            if (seg.Type == SegmentType.Arc && seg.Center.HasValue)
-            {
-                double startAngle = Math.Atan2(
-                    seg.Start.Y - seg.Center.Value.Y,
-                    seg.Start.X - seg.Center.Value.X);
-                double endAngle = Math.Atan2(
-                    seg.End.Y - seg.Center.Value.Y,
-                    seg.End.X - seg.Center.Value.X);
-
-                await _context.ArcAsync(
-                    seg.Center.Value.X, seg.Center.Value.Y,
-                    seg.Radius,
-                    startAngle, endAngle,
-                    seg.CounterClockwise);
-            }
-            else
-            {
-                await _context.LineToAsync(seg.End.X, seg.End.Y);
-            }
-        }
-        await _context.ClosePathAsync();
-
-        // 2. Clip
-        await _context.ClipAsync();
-
-        // 3. Bounding box do tła i linii
-        var xs = kontur.SelectMany(s => new[] { s.Start.X, s.End.X }).ToList();
-        var ys = kontur.SelectMany(s => new[] { s.Start.Y, s.End.Y }).ToList();
-        double minX = xs.Min(), minY = ys.Min();
-        double maxX = xs.Max(), maxY = ys.Max();
-
-        await _context.SetFillStyleAsync("rgba(180, 200, 220, 0.18)");
-        await _context.FillRectAsync(minX, minY, maxX - minX, maxY - minY);
-
-        await RysujSkosneLinie(minX, minY, maxX, maxY);
-
-        await _context.RestoreAsync();
-    }
-
-    /// <summary>
-    /// Rysuje skośne linie (45°) wypełniające prostokąt (minX,minY)-(maxX,maxY).
-    /// Wywołuj PO ustawieniu clip() – linie zostaną przycięte do kształtu regionu.
-    /// </summary>
-    private async Task RysujSkosneLinie(double minX, double minY, double maxX, double maxY)
-    {
-        if (_context == null) return;
-
-        // Gęstość kreski – w jednostkach modelu. Zmniejsz, jeśli chcesz gęściej.
-        const double ODSTEP = 12.0;
-
-        await _context.SetStrokeStyleAsync("rgba(120, 150, 180, 0.55)");
-        await _context.SetLineWidthAsync((float)0.7);
-        await _context.SetLineDashAsync(new[] { (float)4.0, (float)3.0 }); // opcjonalnie – linia przerywana
-
-        double szerokosc = maxX - minX;
-        double wysokosc = maxY - minY;
-
-        // Linie idą pod kątem 45° od lewej-góry do prawej-dołu.
-        // Startujemy od lewej krawędzi i przesuwamy się w prawo,
-        // potem to samo od górnej krawędzi – tak pokryjemy cały prostokąt.
-        // Dla prostokąta WxH "przekątna" w jednostkach X wynosi W+H.
-
-        await _context.BeginPathAsync();
-
-        // Linie zaczynające się na lewej krawędzi (idą w prawo-dół)
-        for (double d = -wysokosc; d < szerokosc; d += ODSTEP)
-        {
-            double x1 = minX + d;
-            double y1 = minY;
-            double x2 = minX + d + wysokosc;
-            double y2 = minY + wysokosc;
-
-            await _context.MoveToAsync(Math.Max(x1, minX), Math.Max(y1, minY));
-            await _context.LineToAsync(Math.Min(x2, maxX), Math.Min(y2, maxY));
+            return new XPoint(
+                punkty.Average(p => p.X),
+                punkty.Average(p => p.Y));
         }
 
-        await _context.StrokeAsync();
-        await _context.SetLineDashAsync(Array.Empty<float>()); // reset dashe
+        double sumaPola = 0;
+        double sumaX = 0;
+        double sumaY = 0;
+
+        for (int i = 0; i < punkty.Count; i++)
+        {
+            var a = punkty[i];
+            var b = punkty[(i + 1) % punkty.Count];
+            double cross = a.X * b.Y - b.X * a.Y;
+            sumaPola += cross;
+            sumaX += (a.X + b.X) * cross;
+            sumaY += (a.Y + b.Y) * cross;
+        }
+
+        sumaPola /= 2.0;
+
+        if (Math.Abs(sumaPola) < 1e-9)
+        {
+            // Zdegenerowany wielokąt – fallback na średnią
+            return new XPoint(
+                punkty.Average(p => p.X),
+                punkty.Average(p => p.Y));
+        }
+
+        return new XPoint(
+            sumaX / (6.0 * sumaPola),
+            sumaY / (6.0 * sumaPola));
     }
 
     // Fallback: znajdź generator przez WybranyModel.RowId == regionId
