@@ -1455,6 +1455,8 @@
         // Potem skaluj i wyśrodkuj
         await SkalujIZastosujPrzesuniecie(_shapes, _canvasX, _canvasY);
 
+        await LineUtils.UstawPozycjeXiYnaZero(_shapes);
+
         await Task.Delay(100); // Małe opóźnienie, aby upewnić się, że wszystkie operacje są zakończone przed ponownym rysowaniem
 
         //PrzesunDoDodatniejCwiartki(_shapes);
@@ -1572,7 +1574,11 @@
 
         await LineUtils.ShortenLinesInsideShapes(_shapes, _scaleFactor);
 
+        await LineUtils.UstawPozycjeXiYnaZero(_shapes);
+
         await FitToCanvasCAD();
+
+        await RedrawCanvas();
 
         Console.WriteLine("RysOkna --> Koniec");
     }

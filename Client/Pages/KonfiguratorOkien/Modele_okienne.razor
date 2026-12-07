@@ -929,7 +929,7 @@
     <!-- Kontener na przyciski -->
     <div class="zoom-controls">
         <label>@mousePosition skala: @((int)(_aktywnaSkala * 100))</label>
-        <button @onclick="async () => { KonfiguracjeSystemu = null; ListaModeli = null; Console.Clear(); await PobierzDaneSystemu(); }" class="btn-zoom" title="Odśwież dane">↻</button>
+        <button @onclick="async () => { KonfiguracjeSystemu = null; ListaModeli = null; Console.Clear(); await PobierzDaneSystemu(); await GenerujObrysPozZmianieWymiarow(false, false, true);}" class="btn-zoom" title="Odśwież dane">↻</button>
         <button @onclick="PokazWlasciwosciOkna" class="btn-zoom" title="Wymiary okien zmień">⌑</button>
         <button @onclick="UsunOstatniObiekt" class="btn-zoom" title="Usuń ostatni obiekt">×</button>
         <button @onclick="ZoomIn" class="btn-zoom" title="Powiększ">+</button>
@@ -2249,9 +2249,11 @@
         var liczbaRam = _generatorStates
             .Count(x => x.Value?.WybranyModel?.Typ == "Rama");
 
+        var iloscRam = _regionsDualRama.Count(w => w.TypKsztaltu?.ToLower() != "linia");
+
         if (radioValueSelect != "Rama" && liczbaRam > 0) return;
 
-        if (liczbaRam > 0)
+        if (liczbaRam >= iloscRam)
         {
             radioValueSelect = "Skrzydła";
         }
@@ -2492,6 +2494,8 @@
                     LineUtils.SkalujShapesDoWymiarowRozciagajacZeStarymiWymiarami(
                         ShapeService.Shapes, staraSzer, staraWys, nowaSzer, nowaWys);
                 }
+                
+                await LineUtils.UstawPozycjeXiYnaZero(ShapeService.Shapes);
 
                 await Task.Yield();
 
@@ -3849,8 +3853,8 @@
                 * 0.90 = 10% marginesu.
                  */
 
-                                double scaleX =
-                                    CanvasWidth / shapesWidth;
+                                                                double scaleX =
+                                                                    CanvasWidth / shapesWidth;
 
                 double scaleY =
                     CanvasHeight / shapesHeight;
@@ -5015,11 +5019,45 @@
                 gs != null &&
                 gs.CzyElementJestRama);
 
+        bool istniejeStanRamyToFix = saStanyGeneratorow && 
+        _generatorStates.Values.Any(gs =>
+            gs != null &&
+            gs.CzyElementJestRama && 
+            gs.MVCKonfModelu?.KonfModele?.Any(e => e.ModelMozeMiecSzybe) == true);
+
+
         ShapeRegion? region = null;
 
         if (istniejeStanSkrzydla)
         {
+            bool stanRamyToFix = false;
+
+            if(istniejeStanRamyToFix)
+            {
+                // Są stany skrzydeł – szukamy wyłącznie w regionach skrzydeł.
+                var xregion = await FindPolygonRegionAtPosition(
+                    modelX,
+                    modelY,
+                    tylkoRama: true);
+
+                if (xregion != null)
+                {
+                   stanRamyToFix = saStanyGeneratorow &&
+                    _generatorStates.Values.Any(gs =>
+                        gs != null &&
+                        gs.IdRegion?.Trim() == xregion.Id?.Trim() &&
+                        gs.CzyElementJestRama &&
+                        gs.MVCKonfModelu?.KonfModele?.Any(e => e.ModelMozeMiecSzybe) == true);
+
+                        if(stanRamyToFix)
+                        {
+                            region = xregion;
+                        }
+                }
+            }
+
             // Są stany skrzydeł – szukamy wyłącznie w regionach skrzydeł.
+            if (!stanRamyToFix)
             region = await FindPolygonRegionAtPosition(
                 modelX,
                 modelY,
@@ -5058,7 +5096,7 @@
                 "PrzypiszSzybeDoRegionu: słownik _generatorStates jest pusty.");
 
             await _message.Warning(
-                "⚠️ Brak stanów generatora — nie można przypisać szyby.",
+                "⚠️ Brak stanów generatora — nie można przypisać szyby lub skrzydła.",
                 1.5);
 
             return;

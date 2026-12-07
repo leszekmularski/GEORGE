@@ -1192,28 +1192,60 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
             await Task.CompletedTask;
         }
 
-        public static async Task UstawPozycjeXiYnaZero(List<IShapeDC> shapes)
+
+        public static Task UstawPozycjeXiYnaZero(List<IShapeDC> shapes)
         {
-            if (shapes == null || shapes.Count == 0) return;
+            if (shapes == null || shapes.Count == 0)
+                return Task.CompletedTask;
 
-            double minX = double.MaxValue;
-            double minY = double.MaxValue;
+            double minX = double.PositiveInfinity;
+            double minY = double.PositiveInfinity;
 
+            // 1. Znajdź globalne minimum w układzie nominalnym
             foreach (var shape in shapes)
             {
-                var bbox = shape.GetBoundingBox();
-                if (bbox.Left < minX) minX = bbox.Left;
-                if (bbox.Top < minY) minY = bbox.Top;
+                if (shape == null)
+                    continue;
+
+                var points = shape.GetNominalPoints();
+
+                if (points == null || points.Count == 0)
+                    continue;
+
+                foreach (var point in points)
+                {
+                    if (point.IsEmpty ||
+                        !double.IsFinite(point.X) ||
+                        !double.IsFinite(point.Y))
+                        continue;
+
+                    minX = Math.Min(minX, point.X);
+                    minY = Math.Min(minY, point.Y);
+                }
             }
 
-            double offsetX = -minX;
-            double offsetY = -minY;
+            if (!double.IsFinite(minX) || !double.IsFinite(minY))
+                return Task.CompletedTask;
 
+            // 2. Oblicz przesunięcie
+            double offsetX = minX < 0 ? -minX : 0;
+            double offsetY = minY < 0 ? -minY : 0;
+
+            if (offsetX == 0 && offsetY == 0)
+                return Task.CompletedTask;
+
+            // 3. Przesuń wszystkie elementy
             foreach (var shape in shapes)
-                shape.Move(offsetX, offsetY);
+            {
+                if (shape == null)
+                    continue;
 
-            await Task.CompletedTask;
+                shape.Move(offsetX, offsetY);
+            }
+
+            return Task.CompletedTask;
         }
+
 
         // =====================================================================
         // SKALOWANIE ZBIORU KSZTAŁTÓW
@@ -1463,32 +1495,52 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         /// <summary>
         /// ⭐ Poprawka: filtruje zerowe bbox, żeby nie psuć wspólnego bboxa.
         /// </summary>
-        private static (double MinX, double MinY, double MaxX, double MaxY) ObliczWspolnyBBox(
-            List<IShapeDC> shapes)
+
+        private static (double MinX, double MinY, double MaxX, double MaxY)
+            ObliczWspolnyBBox(List<IShapeDC> shapes)
         {
-            double minX = double.MaxValue, minY = double.MaxValue;
-            double maxX = double.MinValue, maxY = double.MinValue;
+            double minX = double.PositiveInfinity;
+            double minY = double.PositiveInfinity;
+            double maxX = double.NegativeInfinity;
+            double maxY = double.NegativeInfinity;
 
             foreach (var shape in shapes)
             {
-                var bb = shape.GetBoundingBox();
-
-                // ⭐ Pomiń zerowe bbox (nie zniekształcają wspólnego bboxa)
-                if (bb.Width < 0.001 && bb.Height < 0.001)
+                if (shape == null)
                     continue;
 
-                if (bb.Left < minX) minX = bb.Left;
-                if (bb.Top < minY) minY = bb.Top;
-                if (bb.Left + bb.Width > maxX) maxX = bb.Left + bb.Width;
-                if (bb.Top + bb.Height > maxY) maxY = bb.Top + bb.Height;
+                // Zawsze używamy współrzędnych nominalnych.
+                var points = shape.GetNominalPoints();
+
+                if (points == null || points.Count == 0)
+                    continue;
+
+                foreach (var p in points)
+                {
+                    if (p.IsEmpty ||
+                        !double.IsFinite(p.X) ||
+                        !double.IsFinite(p.Y))
+                        continue;
+
+                    minX = Math.Min(minX, p.X);
+                    minY = Math.Min(minY, p.Y);
+
+                    maxX = Math.Max(maxX, p.X);
+                    maxY = Math.Max(maxY, p.Y);
+                }
             }
 
-            // Jeśli nie znaleziono żadnego sensownego kształtu – zwróć 0,0,0,0
-            if (minX == double.MaxValue || minY == double.MaxValue)
+            if (!double.IsFinite(minX) ||
+                !double.IsFinite(minY) ||
+                !double.IsFinite(maxX) ||
+                !double.IsFinite(maxY))
+            {
                 return (0, 0, 0, 0);
+            }
 
             return (minX, minY, maxX, maxY);
         }
+
 
         /// <summary>
         /// Rozciąga lub skraca linie podziału, zachowując styczność:

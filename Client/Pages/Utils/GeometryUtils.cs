@@ -332,7 +332,7 @@ namespace GEORGE.Client.Pages.Utils
                                 return result;
                             }
 
-                            FallbackLine:
+                        FallbackLine:
 
                             var lineSeg = new ContourSegment(p, next)
                             {
@@ -1919,6 +1919,12 @@ namespace GEORGE.Client.Pages.Utils
                                 .ToList();
 
                             linieRegionu.Add(line);
+
+                            if (next.Where(a => a.Id == newId).Count() > 0)
+                            {
+                                newId = $"{rootId}|L{indexLinii}|C{next.Count()}";
+                                _logger.LogDebug($"   ⚠️ Region {r.Id} child {i}: nowy Id={newId} już istnieje – Zmieniam na {newId}");
+                            }
 
                             next.Add(new ShapeRegion
                             {

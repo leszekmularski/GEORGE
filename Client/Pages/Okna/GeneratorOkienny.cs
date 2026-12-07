@@ -230,7 +230,7 @@ namespace GEORGE.Client.Pages.Okna
                                  elementLiniowy: false);
 
                             }
-         
+
                         }
 
                         // punktyZLukami = konturBase;
@@ -596,7 +596,7 @@ namespace GEORGE.Client.Pages.Okna
                 wewnetrznyKontur = await CalculateOffsetPolygon(
                     przeskalowanePunkty, profileLeft, profileRight, profileTop, profileBottom);
 
-                if(przeskalowanePunktyZLukami != null && przeskalowanePunktyZLukami.Count == 3)
+                if (przeskalowanePunktyZLukami != null && przeskalowanePunktyZLukami.Count == 3)
                 {
                     wewnetrznyKonturZLukami = await CalculateOffsetPolygonKonturTrojkat(
                     przeskalowanePunktyZLukami, profileLeft, profileRight, profileTop, profileBottom);
@@ -620,7 +620,7 @@ namespace GEORGE.Client.Pages.Okna
                     liniaSzkleniaKonturZLukami = await CalculateOffsetPolygonKonturAll(
                     przeskalowanePunktyZLukami, offsetGlassLeft, offsetGlassRight, offsetGlassTop, offsetGlassBottom);
 
-                    liniaOkuciaKonturZLukami = await CalculateOffsetPolygonKonturAll (
+                    liniaOkuciaKonturZLukami = await CalculateOffsetPolygonKonturAll(
                         przeskalowanePunktyZLukami, offsetOkuciaLeft, offsetOkuciaRight, offsetOkuciaTop, offsetOkuciaBottom);
 
                     konturWenetrznyPodRysunek = await CalculateOffsetPolygonKonturAll(
@@ -630,8 +630,8 @@ namespace GEORGE.Client.Pages.Okna
                 }
 
 
-                    liniaSzkleniaKontur = await CalculateOffsetPolygon(
-                        przeskalowanePunkty, offsetGlassLeft, offsetGlassRight, offsetGlassTop, offsetGlassBottom);
+                liniaSzkleniaKontur = await CalculateOffsetPolygon(
+                    przeskalowanePunkty, offsetGlassLeft, offsetGlassRight, offsetGlassTop, offsetGlassBottom);
 
                 wierzcholkiWenetrznePodRysunek = await CalculateOffsetPolygon(
                     przeskalowanePunktyPodRysynek,
@@ -3756,493 +3756,193 @@ namespace GEORGE.Client.Pages.Okna
         // ============================================================
         // Build4SegmentContour
         // ============================================================
-        public List<ContourSegment> Build4SegmentContour(
-            List<XPoint> wierzcholki,
-            List<ContourSegment> outerContour,
-            List<ContourSegment> innerContour,
-            int numerElemntu,
-            string _stronaElementu,
-            List<XPoint> wierzcholkiLinieProste,
-            string leftJoin,
-            string rightJoin,
-            double angleDegrees,
-            double nextangleDegrees,
-            double prevangleDegrees)
+        /// <summary>
+        /// Zwraca listę ContourSegment pokrywających ścieżkę od 'start' do 'end'
+        /// w tej samej konwencji co BuildSegmentWithArc (środek, promień, kierunek CCW/CW).
+        /// Dla regionu "Domek" górna krawędź to dwa łuki (A0, A1) – zwróci oba.
+        /// Obsługuje również przypadek, gdy 'start' lub 'end' leży w środku łuku
+        /// (np. skrzydło przycięte słupkiem) – wtedy łuk jest przycinany.
+        /// Jeśli nie znajdzie ścieżki, zwraca pojedynczy segment liniowy start->end.
+        /// </summary>
+        private List<ContourSegment> BuildSegmentsBetweenPoints(
+            XPoint start, XPoint end, List<ContourSegment> contourToSearch)
         {
-            int sourceIndex = numerElemntu - 1;
+            const double tolerance = 5;
+            var result = new List<ContourSegment>();
 
-            // W czasie zmiany wymiarów kontury są przebudowywane etapami. Nie
-            // wykonuj modulo przez Count == 0 ani nie indeksuj pustego konturu.
-            // Dla takiego przejściowego stanu zwróć poprawny prosty czworokąt;
-            // łuki zostaną odtworzone w kolejnym pełnym przeliczeniu.
-            if (wierzcholki == null || wierzcholki.Count < 4)
+            if (contourToSearch == null || contourToSearch.Count == 0)
             {
-                BledySystemowe.Add(
-                    $"⚠️ Build4SegmentContour: za mało wierzchołków dla elementu {numerElemntu} " +
-                    $"({wierzcholki?.Count ?? 0}).");
-                return new List<ContourSegment>();
-            }
-
-            if (outerContour == null || innerContour == null ||
-                outerContour.Count == 0 || innerContour.Count == 0 ||
-                sourceIndex < 0 || sourceIndex >= outerContour.Count || sourceIndex >= innerContour.Count)
-            {
-                BledySystemowe.Add(
-                    $"⚠️ Build4SegmentContour: niekompletny kontur dla elementu {numerElemntu} " +
-                    $"(outer={outerContour?.Count ?? 0}, inner={innerContour?.Count ?? 0}, index={sourceIndex}). " +
-                    "Zastosowano kontur liniowy do czasu ponownego przeliczenia geometrii.");
-
-                return BuildLinearFourSegmentContour(wierzcholki);
-            }
-
-            var filteredOuter = GetSegmentsForSide(outerContour, _stronaElementu);
-            var filteredInner = GetSegmentsForSide(innerContour, _stronaElementu);
-
-            int previousIndex = (sourceIndex - 1 + outerContour.Count) % outerContour.Count;
-            int nextIndex = (sourceIndex + 1) % outerContour.Count;
-
-            // ============================================================
-            // PRZYPADEK 1: T1/T3 dla strony Góra oraz obsługa pionowa (Lewa/Prawa)
-            // ============================================================
-            if (outerContour != null && innerContour != null && sourceIndex >= 0)
-            {
-                var outerSegment = outerContour[sourceIndex];
-                var innerSegment = innerContour[sourceIndex];
-                var outerSegmentLeft = outerContour[previousIndex];
-                var outerSegmentRight = outerContour[nextIndex];
-
-                bool rightJoinIsT1orT3 = (rightJoin == "T1" || rightJoin == "T3");
-                bool leftJoinIsT1orT3 = (leftJoin == "T1" || leftJoin == "T3");
-
-                // 1a. Pionowe boki (Lewa / Prawa)
-                if (_stronaElementu == "Lewa" && rightJoinIsT1orT3)
-                {
-                    var adjustedVerticesX = new List<XPoint>(wierzcholki);
-
-                    _logger.LogDebug(
-                        $"🔬 LEWA T1/T3: element={numerElemntu}, " +
-                        $"kąt={angleDegrees:F3}, rightJoin={rightJoin}");
-
-                    _logger.LogDebug(
-                        $"   Punkt wejściowy V[2]=({adjustedVerticesX[2].X:F3}; " +
-                        $"{adjustedVerticesX[2].Y:F3})");
-
-                    if (rightJoin == "T1" && outerContour.Count > 3)
-                    {
-                        var intersection = FindIntersectionWithContourByAngle(
-                            adjustedVerticesX[2],
-                            angleDegrees,
-                            innerContour);
-
-                        _logger.LogDebug(
-                            $"   Przecięcie T1=({intersection.X:F3}; " +
-                            $"{intersection.Y:F3})");
-
-                        adjustedVerticesX[2] = intersection;
-                    }
-
-                    if (rightJoin == "T3" && outerContour.Count > 3)
-                    {
-                        var intersection = FindIntersectionWithContourByAngle(
-                            adjustedVerticesX[2],
-                            angleDegrees,
-                            outerContour);
-
-                        _logger.LogDebug(
-                            $"   Przecięcie T3=({intersection.X:F3}; " +
-                            $"{intersection.Y:F3})");
-
-                        adjustedVerticesX[2] = intersection;
-                    }
-
-                    var segZewnetrznyX = BuildSegmentWithArc(adjustedVerticesX[0], adjustedVerticesX[1], filteredOuter);
-                    var segWewnetrznyX = BuildSegmentWithArc(adjustedVerticesX[2], adjustedVerticesX[3], filteredInner);
-
-                    if (segWewnetrznyX.Type == SegmentType.Arc && segWewnetrznyX.Center.HasValue)
-                    {
-                        segWewnetrznyX = new ContourSegment(
-                            segWewnetrznyX.End, segWewnetrznyX.Start,
-                            segWewnetrznyX.Center, segWewnetrznyX.Radius,
-                            !segWewnetrznyX.CounterClockwise);
-                    }
-
-                    List<ContourSegment> contourForSide = (rightJoin == "T3") ? filteredOuter : filteredInner;
-
-                    var segBoczny1 = BuildSegmentWithArc(adjustedVerticesX[1], adjustedVerticesX[2], contourForSide);
-                    var segBoczny2 = BuildSegmentWithArc(adjustedVerticesX[3], adjustedVerticesX[0], contourForSide);
-
-                    return new List<ContourSegment>
-                    {
-                        segZewnetrznyX, segBoczny1, segWewnetrznyX, segBoczny2
-                    };
-                }
-
-                if (_stronaElementu == "Prawa" && leftJoinIsT1orT3)
-                {
-                    var adjustedVerticesX = new List<XPoint>(wierzcholki);
-
-                    if (leftJoin == "T1")
-                        adjustedVerticesX[1] = FindIntersectionWithContourByAngle(adjustedVerticesX[1], angleDegrees - 180, innerContour);
-
-                    if (leftJoin == "T3")
-                        adjustedVerticesX[1] = FindIntersectionWithContourByAngle(adjustedVerticesX[1], angleDegrees - 180, outerContour);
-
-                    var segZewnetrznyX = BuildSegmentWithArc(adjustedVerticesX[0], adjustedVerticesX[1], filteredOuter);
-                    var segWewnetrznyX = BuildSegmentWithArc(adjustedVerticesX[2], adjustedVerticesX[3], filteredInner);
-
-                    if (segWewnetrznyX.Type == SegmentType.Arc && segWewnetrznyX.Center.HasValue)
-                    {
-                        segWewnetrznyX = new ContourSegment(
-                            segWewnetrznyX.End, segWewnetrznyX.Start,
-                            segWewnetrznyX.Center, segWewnetrznyX.Radius,
-                            !segWewnetrznyX.CounterClockwise);
-                    }
-
-                    if (rightJoin == "T2")
-                    {
-                        segZewnetrznyX = BuildSegmentWithArc(wierzcholki[0], wierzcholki[1], innerContour);
-                        segWewnetrznyX = BuildSegmentWithArc(wierzcholki[2], wierzcholki[3], innerContour);
-
-                        return new List<ContourSegment>
-                        {
-                            segZewnetrznyX,
-                            new ContourSegment(wierzcholki[1], wierzcholki[2]),
-                            segWewnetrznyX,
-                            new ContourSegment(wierzcholki[3], wierzcholki[0])
-                        };
-                    }
-                    else
-                    {
-                        List<ContourSegment> contourForSide = (leftJoin == "T3") ? filteredOuter : filteredInner;
-
-                        var segBoczny1 = BuildSegmentWithArc(adjustedVerticesX[1], adjustedVerticesX[2], contourForSide);
-                        var segBoczny2 = BuildSegmentWithArc(adjustedVerticesX[3], adjustedVerticesX[0], contourForSide);
-
-                        return new List<ContourSegment>
-                        {
-                            segZewnetrznyX, segBoczny1, segWewnetrznyX, segBoczny2
-                        };
-                    }
-                }
-
-                // 1b. Górne boki – gdy outerSegment i innerSegment są łukami
-                if (outerSegment.Type == SegmentType.Arc && outerSegment.Center.HasValue &&
-                    innerSegment.Type == SegmentType.Arc && innerSegment.Center.HasValue)
-                {
-                    bool leftT1Bevel = _stronaElementu == "Góra" && leftJoin == "T1" && outerContour[previousIndex].Type == SegmentType.Line;
-                    bool rightT1Bevel = _stronaElementu == "Góra" && rightJoin == "T1" && outerContour[nextIndex].Type == SegmentType.Line;
-                    bool leftT2Bevel = _stronaElementu == "Góra" && leftJoin == "T2" && outerContour[previousIndex].Type == SegmentType.Line;
-                    bool rightT2Bevel = _stronaElementu == "Góra" && rightJoin == "T2" && outerContour[nextIndex].Type == SegmentType.Line;
-                    bool leftT3Bevel = _stronaElementu == "Góra" && leftJoin == "T3" && outerContour[previousIndex].Type == SegmentType.Line;
-                    bool rightT3Bevel = _stronaElementu == "Góra" && rightJoin == "T3" && outerContour[nextIndex].Type == SegmentType.Line;
-
-                    var result = new List<ContourSegment>();
-
-                    if (rightT1Bevel)
-                    {
-                        result = new List<ContourSegment>
-                        {
-                            new ContourSegment(outerSegment.Start, outerSegment.End,
-                                outerSegment.Center, outerSegment.Radius, false)
-                        };
-
-                        XPoint bevel = GetT1BevelPoint(outerSegment.End, innerSegment.End, innerSegment, outerContour);
-                        result.Add(new ContourSegment(outerSegment.End, bevel));
-                        result.Add(new ContourSegment(bevel, innerSegment.End));
-                    }
-                    else if (rightT2Bevel)
-                    {
-                        result = new List<ContourSegment>
-                        {
-                            new ContourSegment(outerSegment.Start, outerSegment.End,
-                                outerSegment.Center, outerSegment.Radius, false)
-                        };
-
-                        var innerArc = FindArcBetweenPoints(innerContour, outerSegment.End, outerSegment.End, 0.1);
-                        if (innerArc != null && innerArc.Center.HasValue)
-                        {
-                            XPoint innerPointOnArc = GetPointOnArcAtAngle(innerArc, outerSegment.End);
-                            XPoint bevel = GetT3BevelPoint(outerSegment.End, innerPointOnArc, outerSegment, innerContour);
-                            result.Add(new ContourSegment(outerSegment.End, bevel));
-                            result.Add(new ContourSegment(bevel, innerPointOnArc));
-                        }
-                        else
-                        {
-                            result.Add(new ContourSegment(outerSegment.End, innerSegment.End));
-                        }
-                    }
-                    else if (rightT3Bevel)
-                    {
-                        var (pointOnOuter, _) = FindIntersectionByAngleWithSegments(
-                            innerSegment.End, nextangleDegrees - 180, outerContour, 1000.0);
-
-                        var outerArc = BuildSegmentWithArc(outerSegment.Start, pointOnOuter, outerContour);
-                        var rightSide = BuildSegmentWithArc(pointOnOuter, innerSegment.End, outerContour);
-                        var innerArc = BuildSegmentWithArc(innerSegment.End, innerSegment.Start, innerContour);
-                        var leftSide = BuildSegmentWithArc(innerSegment.Start, outerSegment.Start, innerContour);
-
-                        return new List<ContourSegment>
-                        {
-                            outerArc, rightSide, innerArc, leftSide
-                        };
-                    }
-
-                    if (leftT3Bevel)
-                    {
-                        var (pointOnOuter, _) = FindIntersectionByAngleWithSegments(
-                            innerSegment.Start, prevangleDegrees, outerContour, 1000.0);
-
-                        var outerArc = BuildSegmentWithArc(pointOnOuter, outerSegment.End, outerContour);
-                        var rightSide = BuildSegmentWithArc(outerSegment.End, innerSegment.End, outerContour);
-                        var innerArc = BuildSegmentWithArc(innerSegment.End, innerSegment.Start, innerContour);
-                        var leftSide = BuildSegmentWithArc(innerSegment.Start, pointOnOuter, outerContour);
-
-                        return new List<ContourSegment>
-                        {
-                            outerArc, rightSide, innerArc, leftSide
-                        };
-                    }
-                    else if (!rightT1Bevel)
-                    {
-                        result = new List<ContourSegment>
-                        {
-                            new ContourSegment(outerSegment.Start, outerSegment.End,
-                                outerSegment.Center, outerSegment.Radius, false)
-                        };
-
-                        result.Add(new ContourSegment(outerSegment.End, innerSegment.End));
-                    }
-
-                    result.Add(new ContourSegment(innerSegment.End, innerSegment.Start,
-                        innerSegment.Center, innerSegment.Radius, true));
-
-                    if (leftT1Bevel)
-                    {
-                        XPoint bevel = GetT1BevelPoint(outerSegment.Start, innerSegment.Start, innerSegment, outerContour);
-                        result.Add(new ContourSegment(innerSegment.Start, bevel));
-                        result.Add(new ContourSegment(bevel, outerSegment.Start));
-                    }
-                    else if (leftT2Bevel)
-                    {
-                        var innerArc = FindArcBetweenPoints(innerContour, outerSegment.Start, outerSegment.Start, 0.1);
-                        if (innerArc != null && innerArc.Center.HasValue)
-                        {
-                            XPoint innerPointOnArc = GetPointOnArcAtAngle(innerArc, outerSegment.Start);
-                            XPoint bevel = GetT3BevelPoint(outerSegment.Start, innerPointOnArc, outerSegment, innerContour);
-                            result.Add(new ContourSegment(innerPointOnArc, bevel));
-                            result.Add(new ContourSegment(bevel, outerSegment.Start));
-                        }
-                        else
-                        {
-                            result.Add(new ContourSegment(innerSegment.Start, outerSegment.Start));
-                        }
-                    }
-                    else if (leftT3Bevel)
-                    {
-                        var (pointOnOuter, segment) = FindIntersectionWithOuterContour(
-                            outerSegment.Start, innerSegment.Start, outerContour, true);
-
-                        if (segment != null)
-                        {
-                            result.Add(new ContourSegment(innerSegment.Start, pointOnOuter));
-                            result.Add(new ContourSegment(pointOnOuter, outerSegment.Start));
-                        }
-                        else if (Distance(pointOnOuter, outerSegment.Start) > 0.1 && pointOnOuter.Y < outerSegment.Start.Y)
-                        {
-                            result.Add(new ContourSegment(innerSegment.Start, pointOnOuter));
-                            result.Add(new ContourSegment(pointOnOuter, outerSegment.Start));
-                        }
-                        else
-                        {
-                            result.Add(new ContourSegment(innerSegment.Start, outerSegment.Start));
-                        }
-                    }
-                    else
-                    {
-                        result.Add(new ContourSegment(innerSegment.Start, outerSegment.Start));
-                    }
-
-                    return result;
-                }
-            }
-
-            // ============================================================
-            // PRZYPADEK 2: Standardowa ścieżka dla linii
-            // ============================================================
-            var adjustedVertices = new List<XPoint>(wierzcholki);
-
-            _logger.LogDebug(
-               $"🔍 Build4SegmentContour: element={numerElemntu}, " +
-               $"strona={_stronaElementu}, leftJoin={leftJoin}, rightJoin={rightJoin}");
-
-            for (int i = 0; i < adjustedVertices.Count; i++)
-            {
-                _logger.LogDebug(
-                    $"   V[{i}] = ({adjustedVertices[i].X:F3}; " +
-                    $"{adjustedVertices[i].Y:F3})");
-            }
-
-            bool tylkoLinie = CzyObaKonceWspolnyFragmentTylkoLinie(
-                adjustedVertices, outerContour, innerContour, sourceIndex);
-
-            _logger.LogDebug(
-                $"   CzyObaKonceWspolnyFragmentTylkoLinie={tylkoLinie}");
-
-            if (CzyObaKonceWspolnyFragmentTylkoLinie(adjustedVertices, outerContour, innerContour, sourceIndex) && adjustedVertices.Count == 4)
-            {
-                _logger.LogDebug($"🟢 Build4SegmentContour ELEMENT {numerElemntu}: linie.");
-                return new List<ContourSegment>
-                {
-                    new ContourSegment(adjustedVertices[0], adjustedVertices[1]),
-                    new ContourSegment(adjustedVertices[1], adjustedVertices[2]),
-                    new ContourSegment(adjustedVertices[2], adjustedVertices[3]),
-                    new ContourSegment(adjustedVertices[3], adjustedVertices[0])
-                };
-            }
-
-            if (outerContour != null && innerContour != null &&
-                outerContour.Count == innerContour.Count &&
-                sourceIndex >= 0 && sourceIndex < outerContour.Count &&
-                outerContour[sourceIndex].Type == SegmentType.Line)
-            {
-                if (outerContour[previousIndex].Type == SegmentType.Arc &&
-                    innerContour[previousIndex].Type == SegmentType.Arc)
-                {
-                    ReplaceNearestPoint(adjustedVertices, outerContour[previousIndex].End);
-                    ReplaceNearestPoint(adjustedVertices, innerContour[previousIndex].End);
-                }
-
-                if (outerContour[nextIndex].Type == SegmentType.Arc &&
-                    innerContour[nextIndex].Type == SegmentType.Arc)
-                {
-                    ReplaceNearestPoint(adjustedVertices, outerContour[nextIndex].Start);
-                    ReplaceNearestPoint(adjustedVertices, innerContour[nextIndex].Start);
-                }
-            }
-
-            RotateContourSegments(adjustedVertices, Corner.BottomLeft, clockwise: true);
-
-            var segZewnetrzny = BuildSegmentWithArc(adjustedVertices[0], adjustedVertices[1], filteredOuter);
-            var segWewnetrzny = BuildSegmentWithArc(adjustedVertices[2], adjustedVertices[3], filteredInner);
-
-            // PRZYPADEK 2.4: T5 — słupek stały
-            bool isT5 = leftJoin == "T5" || rightJoin == "T5";
-            if (isT5 && adjustedVertices.Count >= 4)
-            {
-                var contoursForT5 = new List<ContourSegment>(outerContour.Count + innerContour.Count);
-                contoursForT5.AddRange(outerContour);
-                contoursForT5.AddRange(innerContour);
-
-                var firstEnd = BuildSegmentWithArc(adjustedVertices[0], adjustedVertices[1], contoursForT5);
-                var secondEnd1 = BuildSegmentWithArc(adjustedVertices[2], adjustedVertices[3], contoursForT5);
-                var secondEnd2 = BuildSegmentWithArc(adjustedVertices[4], adjustedVertices[5], contoursForT5);
-                //var secondEnd3 = BuildSegmentWithArc(adjustedVertices[5], adjustedVertices[0], contoursForT5);
-
-                return new List<ContourSegment>
-                {
-                    firstEnd,
-                    new ContourSegment(adjustedVertices[1], adjustedVertices[2]),
-                    secondEnd1,
-                    new ContourSegment(adjustedVertices[3], adjustedVertices[4]),
-                    secondEnd2,
-                    new ContourSegment(adjustedVertices[5], adjustedVertices[0]),
-
-                };
-            }
-
-            // PRZYPADEK 2.5: T3 dla skrzydła
-            bool isSkrzydloPion = (_stronaElementu == "Lewa" || _stronaElementu == "Prawa") &&
-                                  (leftJoin == "T3" || rightJoin == "T3");
-
-            if (isSkrzydloPion)
-            {
-                var result = new List<ContourSegment>();
-                result.Add(new ContourSegment(adjustedVertices[0], adjustedVertices[1]));
-
-                if (leftJoin == "T3" && _stronaElementu == "Prawa")
-                {
-                    var (intersection, segment) = FindIntersectionWithOuterContour(
-                        adjustedVertices[0], adjustedVertices[1], outerContour, true);
-
-                    if (segment != null)
-                        result.Add(new ContourSegment(intersection, adjustedVertices[2],
-                            segment.Center, segment.Radius, segment.CounterClockwise));
-                    else
-                        result.Add(new ContourSegment(adjustedVertices[1], adjustedVertices[2]));
-                }
-                else if (rightJoin == "T3" && _stronaElementu == "Lewa")
-                {
-                    var (intersection, segment) = FindIntersectionWithOuterContour(
-                        adjustedVertices[3], adjustedVertices[2], outerContour, true);
-
-                    if (segment != null)
-                        result.Add(new ContourSegment(adjustedVertices[2], intersection,
-                            segment.Center, segment.Radius, segment.CounterClockwise));
-                    else
-                        result.Add(new ContourSegment(adjustedVertices[1], adjustedVertices[2]));
-                }
-                else
-                {
-                    result.Add(new ContourSegment(adjustedVertices[1], adjustedVertices[2]));
-                }
-
-                result.Add(new ContourSegment(adjustedVertices[2], adjustedVertices[3]));
-                result.Add(new ContourSegment(adjustedVertices[3], adjustedVertices[0]));
-
+                result.Add(new ContourSegment(start, end));
                 return result;
             }
 
-            // PRZYPADEK 3: T1 z łukiem
-            bool isBottomElement = _stronaElementu == "Dół";
+            // 0. Szybki przypadek: jeśli start i end to ten sam punkt – nic nie rób
+            if (Distance(start, end) < tolerance)
+                return result;
 
-            bool t1AfterArc = !isBottomElement && sourceIndex >= 0 &&
-                outerContour != null && sourceIndex < outerContour.Count && outerContour.Count > 0 &&
-                leftJoin == "T1" && outerContour[(sourceIndex - 1 + outerContour.Count) % outerContour.Count].Type == SegmentType.Arc;
-
-            bool t1BeforeArc = !isBottomElement && sourceIndex >= 0 &&
-                outerContour != null && sourceIndex < outerContour.Count && outerContour.Count > 0 &&
-                rightJoin == "T1" && outerContour[(sourceIndex + 1) % outerContour.Count].Type == SegmentType.Arc;
-
-            if (t1AfterArc)
+            // 1. Spróbuj znaleźć pojedynczy segment pokrywający całą ścieżkę (z przycięciem)
+            var single = FindSegmentCovering(contourToSearch, start, end, tolerance);
+            if (single != null)
             {
-                var outerArcSegment = outerContour[previousIndex];
-                XPoint bevel = GetT1BevelPoint(adjustedVertices[2], adjustedVertices[1], outerArcSegment, outerContour);
-
-                return new List<ContourSegment>
-                {
-                    segZewnetrzny,
-                    new ContourSegment(adjustedVertices[1], bevel),
-                    new ContourSegment(bevel, adjustedVertices[2]),
-                    segWewnetrzny,
-                    new ContourSegment(adjustedVertices[3], adjustedVertices[0])
-                };
+                result.Add(single);
+                return result;
             }
 
-            if (t1BeforeArc)
-            {
-                var outerArcSegment = outerContour[nextIndex];
-                XPoint bevel = GetT1BevelPoint(adjustedVertices[1], adjustedVertices[2], outerArcSegment, outerContour);
+            // 2. Łańcuch segmentów: idź od 'start' do 'end'
+            var visited = new HashSet<ContourSegment>();
+            var currentPoint = start;
+            var current = FindSegmentTouching(contourToSearch, currentPoint, tolerance, out bool reversed);
 
-                return new List<ContourSegment>
+            while (current != null && !visited.Contains(current))
+            {
+                visited.Add(current);
+
+                // Ustal rzeczywisty kierunek segmentu (od currentPoint w stronę end)
+                XPoint segStart = reversed ? current.End : current.Start;
+                XPoint segEnd = reversed ? current.Start : current.End;
+
+                // Czy 'end' leży na tym segmencie (na końcu lub w środku łuku)?
+                bool endIsOnThisSegment = IsPointOnSegment(current, end, tolerance);
+
+                XPoint segmentEndPoint = endIsOnThisSegment ? end : segEnd;
+
+                // Odtwórz kierunek jak w BuildSegmentWithArc
+                if (current.Center.HasValue)
                 {
-                    segZewnetrzny,
-                    new ContourSegment(adjustedVertices[1], bevel),
-                    new ContourSegment(bevel, adjustedVertices[2]),
-                    segWewnetrzny,
-                    new ContourSegment(adjustedVertices[3], adjustedVertices[0])
-                };
+                    bool ccw = reversed ? !current.CounterClockwise : current.CounterClockwise;
+
+                    bool followsSourceDirection = IsPointOnAngularSweep(
+                        segmentEndPoint, segStart, segEnd, current.Center.Value,
+                        ccw, current.Radius, tolerance);
+
+                    result.Add(new ContourSegment(
+                        segStart, segmentEndPoint, current.Center, current.Radius,
+                        followsSourceDirection ? ccw : !ccw));
+                }
+                else
+                {
+                    result.Add(new ContourSegment(segStart, segmentEndPoint));
+                }
+
+                // Czy dotarliśmy do 'end'?
+                if (endIsOnThisSegment || Distance(segmentEndPoint, end) < tolerance)
+                    return result;
+
+                // Idź dalej – od końca bieżącego segmentu
+                currentPoint = segEnd;
+                current = FindSegmentTouching(contourToSearch, currentPoint, tolerance, out reversed);
             }
 
-            // PRZYPADEK 4: Standardowy kontur 4-segmentowy
-            return new List<ContourSegment>
-            {
-                segZewnetrzny,
-                new ContourSegment(adjustedVertices[1], adjustedVertices[2]),
-                segWewnetrzny,
-                new ContourSegment(adjustedVertices[3], adjustedVertices[0])
-            };
+            // 3. Nie udało się dojść do 'end' – zwróć linię awaryjnie
+            _logger.LogDebug(
+                $"⚠️ BuildSegmentsBetweenPoints: nie znaleziono ścieżki {start}->{end}, " +
+                $"zwracam linię. Znaleziono {result.Count} segmentów.");
+            result.Clear();
+            result.Add(new ContourSegment(start, end));
+            return result;
         }
 
+        /// <summary>
+        /// Znajduje segment, którego Start LUB End jest w odległości < tolerance od 'point'.
+        /// Ustawia 'reversed' = true, jeśli trafienie jest na End (idziemy pod prąd).
+        /// </summary>
+        private ContourSegment FindSegmentTouching(
+            List<ContourSegment> segments, XPoint point, double tolerance, out bool reversed)
+        {
+            reversed = false;
+            if (segments == null) return null;
+
+            // Najpierw szukaj po Start (naturalny kierunek)
+            foreach (var s in segments)
+            {
+                if (Distance(s.Start, point) < tolerance)
+                {
+                    reversed = false;
+                    return s;
+                }
+            }
+
+            // Potem po End (odwrócony kierunek)
+            foreach (var s in segments)
+            {
+                if (Distance(s.End, point) < tolerance)
+                {
+                    reversed = true;
+                    return s;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Sprawdza, czy 'point' leży na segmencie (na końcu lub – dla łuku – w środku łuku,
+        /// w tolerancji kątowej). Dla linii sprawdza tylko końce.
+        /// </summary>
+        private bool IsPointOnSegment(ContourSegment segment, XPoint point, double tolerance)
+        {
+            if (segment == null) return false;
+
+            // Koniec segmentu
+            if (Distance(segment.Start, point) < tolerance) return true;
+            if (Distance(segment.End, point) < tolerance) return true;
+
+            // Dla łuku – sprawdź, czy punkt leży na łuku (odległość od środka ≈ R)
+            if (segment.Type == SegmentType.Arc && segment.Center.HasValue)
+            {
+                double distToCenter = Distance(point, segment.Center.Value);
+                if (Math.Abs(distToCenter - segment.Radius) < tolerance)
+                {
+                    // dodatkowo sprawdź, czy kąt mieści się w zakresie łuku
+                    return IsPointOnAngularSweep(
+                        point, segment.Start, segment.End, segment.Center.Value,
+                        segment.CounterClockwise, segment.Radius, tolerance);
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Próbuje znaleźć pojedynczy segment (łuk lub linię) pokrywający całą ścieżkę
+        /// start->end, z ewentualnym przycięciem końców do punktów start/end.
+        /// Zwraca null, jeśli nie ma takiego segmentu.
+        /// </summary>
+        private ContourSegment FindSegmentCovering(
+            List<ContourSegment> segments, XPoint start, XPoint end, double tolerance)
+        {
+            foreach (var s in segments)
+            {
+                bool startOnSeg = IsPointOnSegment(s, start, tolerance);
+                bool endOnSeg = IsPointOnSegment(s, end, tolerance);
+
+                if (startOnSeg && endOnSeg)
+                {
+                    // Kierunek: od start do end
+                    bool reversed = Distance(s.End, start) < tolerance;
+
+                    XPoint segStart = reversed ? s.End : s.Start;
+                    XPoint segEnd = reversed ? s.Start : s.End;
+
+                    if (s.Center.HasValue)
+                    {
+                        bool ccw = reversed ? !s.CounterClockwise : s.CounterClockwise;
+                        bool follows = IsPointOnAngularSweep(
+                            end, start, segEnd, s.Center.Value, ccw, s.Radius, tolerance);
+
+                        return new ContourSegment(
+                            start, end, s.Center, s.Radius,
+                            follows ? ccw : !ccw);
+                    }
+                    else
+                    {
+                        return new ContourSegment(start, end);
+                    }
+                }
+            }
+
+            return null;
+        }
         private static List<ContourSegment> BuildLinearFourSegmentContour(IReadOnlyList<XPoint> vertices)
         {
             return new List<ContourSegment>
@@ -4659,6 +4359,512 @@ namespace GEORGE.Client.Pages.Okna
             return Math.Sqrt(dx * dx + dy * dy);
         }
 
+        public List<ContourSegment> Build4SegmentContour(
+        List<XPoint> wierzcholki,
+        List<ContourSegment> outerContour,
+        List<ContourSegment> innerContour,
+        int numerElemntu,
+        string _stronaElementu,
+        List<XPoint> wierzcholkiLinieProste,
+        string leftJoin,
+        string rightJoin,
+        double angleDegrees,
+        double nextangleDegrees,
+        double prevangleDegrees)
+        {
+            int sourceIndex = numerElemntu - 1;
+
+            try
+            {
+                // W czasie zmiany wymiarów kontury są przebudowywane etapami. Nie
+                // wykonuj modulo przez Count == 0 ani nie indeksuj pustego konturu.
+                // Dla takiego przejściowego stanu zwróć poprawny prosty czworokąt;
+                // łuki zostaną odtworzone w kolejnym pełnym przeliczeniu.
+                if (wierzcholki == null || wierzcholki.Count < 4)
+                {
+                    BledySystemowe.Add(
+                        $"⚠️ Build4SegmentContour: za mało wierzchołków dla elementu {numerElemntu} " +
+                        $"({wierzcholki?.Count ?? 0}).");
+                    return new List<ContourSegment>();
+                }
+
+                if (outerContour == null || innerContour == null ||
+                    outerContour.Count == 0 || innerContour.Count == 0 ||
+                    sourceIndex < 0 || sourceIndex >= outerContour.Count || sourceIndex >= innerContour.Count)
+                {
+                    BledySystemowe.Add(
+                        $"⚠️ Build4SegmentContour: niekompletny kontur dla elementu {numerElemntu} " +
+                        $"(outer={outerContour?.Count ?? 0}, inner={innerContour?.Count ?? 0}, index={sourceIndex}). " +
+                        "Zastosowano kontur liniowy do czasu ponownego przeliczenia geometrii.");
+
+                    return BuildLinearFourSegmentContour(wierzcholki);
+                }
+
+                var filteredOuter = GetSegmentsForSide(outerContour, _stronaElementu);
+                var filteredInner = GetSegmentsForSide(innerContour, _stronaElementu);
+
+                int previousIndex = (sourceIndex - 1 + outerContour.Count) % outerContour.Count;
+                int nextIndex = (sourceIndex + 1) % outerContour.Count;
+
+                _logger.LogDebug($"🔎 filteredOuter.Count={filteredOuter.Count}, filteredInner.Count={filteredInner.Count}");
+                foreach (var s in filteredOuter)
+                    _logger.LogDebug($"   Outer seg: {s.Type} {s.Start}->{s.End}");
+                foreach (var s in filteredInner)
+                    _logger.LogDebug($"   Inner seg: {s.Type} {s.Start}->{s.End}");
+                _logger.LogDebug($"   sourceIndex={sourceIndex}, outerContour[{sourceIndex}].Type={outerContour[sourceIndex].Type}");
+                _logger.LogDebug($"   outerContour[prev].Type={outerContour[previousIndex].Type}, outerContour[next].Type={outerContour[nextIndex].Type}");
+
+                // ============================================================
+                // PRZYPADEK 1: T1/T3 dla strony Góra oraz obsługa pionowa (Lewa/Prawa)
+                // ============================================================
+                if (outerContour != null && innerContour != null && sourceIndex >= 0)
+                {
+                    var outerSegment = outerContour[sourceIndex];
+                    var innerSegment = innerContour[sourceIndex];
+                    var outerSegmentLeft = outerContour[previousIndex];
+                    var outerSegmentRight = outerContour[nextIndex];
+
+                    bool rightJoinIsT1orT3 = (rightJoin == "T1" || rightJoin == "T3");
+                    bool leftJoinIsT1orT3 = (leftJoin == "T1" || leftJoin == "T3");
+
+                    // 1a. Pionowe boki (Lewa / Prawa)
+                    if (_stronaElementu == "Lewa" && rightJoinIsT1orT3)
+                    {
+                        var adjustedVerticesX = new List<XPoint>(wierzcholki);
+
+                        _logger.LogDebug(
+                            $"🔬 LEWA T1/T3: element={numerElemntu}, " +
+                            $"kąt={angleDegrees:F3}, rightJoin={rightJoin}");
+
+                        _logger.LogDebug(
+                            $"   Punkt wejściowy V[2]=({adjustedVerticesX[2].X:F3}; " +
+                            $"{adjustedVerticesX[2].Y:F3})");
+
+                        if (rightJoin == "T1" && outerContour.Count > 3)
+                        {
+                            var intersection = FindIntersectionWithContourByAngle(
+                                adjustedVerticesX[2],
+                                angleDegrees,
+                                innerContour);
+
+                            _logger.LogDebug(
+                                $"   Przecięcie T1=({intersection.X:F3}; " +
+                                $"{intersection.Y:F3})");
+
+                            adjustedVerticesX[2] = intersection;
+                        }
+
+                        if (rightJoin == "T3" && outerContour.Count > 3)
+                        {
+                            var intersection = FindIntersectionWithContourByAngle(
+                                adjustedVerticesX[2],
+                                angleDegrees,
+                                outerContour);
+
+                            _logger.LogDebug(
+                                $"   Przecięcie T3=({intersection.X:F3}; " +
+                                $"{intersection.Y:F3})");
+
+                            adjustedVerticesX[2] = intersection;
+                        }
+
+                        var segZewnetrznyX = BuildSegmentWithArc(adjustedVerticesX[0], adjustedVerticesX[1], filteredOuter);
+                        var segWewnetrznyX = BuildSegmentWithArc(adjustedVerticesX[2], adjustedVerticesX[3], filteredInner);
+
+                        if (segWewnetrznyX.Type == SegmentType.Arc && segWewnetrznyX.Center.HasValue)
+                        {
+                            segWewnetrznyX = new ContourSegment(
+                                segWewnetrznyX.End, segWewnetrznyX.Start,
+                                segWewnetrznyX.Center, segWewnetrznyX.Radius,
+                                !segWewnetrznyX.CounterClockwise);
+                        }
+
+                        List<ContourSegment> contourForSide = (rightJoin == "T3") ? filteredOuter : filteredInner;
+
+                        var segBoczny1 = BuildSegmentWithArc(adjustedVerticesX[1], adjustedVerticesX[2], contourForSide);
+                        var segBoczny2 = BuildSegmentWithArc(adjustedVerticesX[3], adjustedVerticesX[0], contourForSide);
+
+                        return new List<ContourSegment>
+                {
+                    segZewnetrznyX, segBoczny1, segWewnetrznyX, segBoczny2
+                };
+                    }
+
+                    if (_stronaElementu == "Prawa" && leftJoinIsT1orT3)
+                    {
+                        var adjustedVerticesX = new List<XPoint>(wierzcholki);
+
+                        if (leftJoin == "T1")
+                            adjustedVerticesX[1] = FindIntersectionWithContourByAngle(adjustedVerticesX[1], angleDegrees - 180, innerContour);
+
+                        if (leftJoin == "T3")
+                            adjustedVerticesX[1] = FindIntersectionWithContourByAngle(adjustedVerticesX[1], angleDegrees - 180, outerContour);
+
+                        var segZewnetrznyX = BuildSegmentWithArc(adjustedVerticesX[0], adjustedVerticesX[1], filteredOuter);
+                        var segWewnetrznyX = BuildSegmentWithArc(adjustedVerticesX[2], adjustedVerticesX[3], filteredInner);
+
+                        if (segWewnetrznyX.Type == SegmentType.Arc && segWewnetrznyX.Center.HasValue)
+                        {
+                            segWewnetrznyX = new ContourSegment(
+                                segWewnetrznyX.End, segWewnetrznyX.Start,
+                                segWewnetrznyX.Center, segWewnetrznyX.Radius,
+                                !segWewnetrznyX.CounterClockwise);
+                        }
+
+                        if (rightJoin == "T2")
+                        {
+                            segZewnetrznyX = BuildSegmentWithArc(wierzcholki[0], wierzcholki[1], innerContour);
+                            segWewnetrznyX = BuildSegmentWithArc(wierzcholki[2], wierzcholki[3], innerContour);
+
+                            return new List<ContourSegment>
+                    {
+                        segZewnetrznyX,
+                        new ContourSegment(wierzcholki[1], wierzcholki[2]),
+                        segWewnetrznyX,
+                        new ContourSegment(wierzcholki[3], wierzcholki[0])
+                    };
+                        }
+                        else
+                        {
+                            List<ContourSegment> contourForSide = (leftJoin == "T3") ? filteredOuter : filteredInner;
+
+                            var segBoczny1 = BuildSegmentWithArc(adjustedVerticesX[1], adjustedVerticesX[2], contourForSide);
+                            var segBoczny2 = BuildSegmentWithArc(adjustedVerticesX[3], adjustedVerticesX[0], contourForSide);
+
+                            return new List<ContourSegment>
+                    {
+                        segZewnetrznyX, segBoczny1, segWewnetrznyX, segBoczny2
+                    };
+                        }
+                    }
+
+                    // 1b. Górne boki – gdy outerSegment i innerSegment są łukami
+                    if (outerSegment.Type == SegmentType.Arc && outerSegment.Center.HasValue &&
+                        innerSegment.Type == SegmentType.Arc && innerSegment.Center.HasValue)
+                    {
+                        bool leftT1Bevel = _stronaElementu == "Góra" && leftJoin == "T1" && outerContour[previousIndex].Type == SegmentType.Line;
+                        bool rightT1Bevel = _stronaElementu == "Góra" && rightJoin == "T1" && outerContour[nextIndex].Type == SegmentType.Line;
+                        bool leftT2Bevel = _stronaElementu == "Góra" && leftJoin == "T2" && outerContour[previousIndex].Type == SegmentType.Line;
+                        bool rightT2Bevel = _stronaElementu == "Góra" && rightJoin == "T2" && outerContour[nextIndex].Type == SegmentType.Line;
+                        bool leftT3Bevel = _stronaElementu == "Góra" && leftJoin == "T3" && outerContour[previousIndex].Type == SegmentType.Line;
+                        bool rightT3Bevel = _stronaElementu == "Góra" && rightJoin == "T3" && outerContour[nextIndex].Type == SegmentType.Line;
+
+                        var result = new List<ContourSegment>();
+
+                        if (rightT1Bevel)
+                        {
+                            result = new List<ContourSegment>
+                    {
+                        new ContourSegment(outerSegment.Start, outerSegment.End,
+                            outerSegment.Center, outerSegment.Radius, false)
+                    };
+
+                            XPoint bevel = GetT1BevelPoint(outerSegment.End, innerSegment.End, innerSegment, outerContour);
+                            result.Add(new ContourSegment(outerSegment.End, bevel));
+                            result.Add(new ContourSegment(bevel, innerSegment.End));
+                        }
+                        else if (rightT2Bevel)
+                        {
+                            result = new List<ContourSegment>
+                    {
+                        new ContourSegment(outerSegment.Start, outerSegment.End,
+                            outerSegment.Center, outerSegment.Radius, false)
+                    };
+
+                            var innerArc = FindArcBetweenPoints(innerContour, outerSegment.End, outerSegment.End, 0.1);
+                            if (innerArc != null && innerArc.Center.HasValue)
+                            {
+                                XPoint innerPointOnArc = GetPointOnArcAtAngle(innerArc, outerSegment.End);
+                                XPoint bevel = GetT3BevelPoint(outerSegment.End, innerPointOnArc, outerSegment, innerContour);
+                                result.Add(new ContourSegment(outerSegment.End, bevel));
+                                result.Add(new ContourSegment(bevel, innerPointOnArc));
+                            }
+                            else
+                            {
+                                result.Add(new ContourSegment(outerSegment.End, innerSegment.End));
+                            }
+                        }
+                        else if (rightT3Bevel)
+                        {
+                            var (pointOnOuter, _) = FindIntersectionByAngleWithSegments(
+                                innerSegment.End, nextangleDegrees - 180, outerContour, 1000.0);
+
+                            var outerArc = BuildSegmentWithArc(outerSegment.Start, pointOnOuter, outerContour);
+                            var rightSide = BuildSegmentWithArc(pointOnOuter, innerSegment.End, outerContour);
+                            var innerArc = BuildSegmentWithArc(innerSegment.End, innerSegment.Start, innerContour);
+                            var leftSide = BuildSegmentWithArc(innerSegment.Start, outerSegment.Start, innerContour);
+
+                            return new List<ContourSegment>
+                    {
+                        outerArc, rightSide, innerArc, leftSide
+                    };
+                        }
+
+                        if (leftT3Bevel)
+                        {
+                            var (pointOnOuter, _) = FindIntersectionByAngleWithSegments(
+                                innerSegment.Start, prevangleDegrees, outerContour, 1000.0);
+
+                            var outerArc = BuildSegmentWithArc(pointOnOuter, outerSegment.End, outerContour);
+                            var rightSide = BuildSegmentWithArc(outerSegment.End, innerSegment.End, outerContour);
+                            var innerArc = BuildSegmentWithArc(innerSegment.End, innerSegment.Start, innerContour);
+                            var leftSide = BuildSegmentWithArc(innerSegment.Start, pointOnOuter, outerContour);
+
+                            return new List<ContourSegment>
+                    {
+                        outerArc, rightSide, innerArc, leftSide
+                    };
+                        }
+                        else if (!rightT1Bevel)
+                        {
+                            result = new List<ContourSegment>
+                    {
+                        new ContourSegment(outerSegment.Start, outerSegment.End,
+                            outerSegment.Center, outerSegment.Radius, false)
+                    };
+
+                            result.Add(new ContourSegment(outerSegment.End, innerSegment.End));
+                        }
+
+                        result.Add(new ContourSegment(innerSegment.End, innerSegment.Start,
+                            innerSegment.Center, innerSegment.Radius, true));
+
+                        if (leftT1Bevel)
+                        {
+                            XPoint bevel = GetT1BevelPoint(outerSegment.Start, innerSegment.Start, innerSegment, outerContour);
+                            result.Add(new ContourSegment(innerSegment.Start, bevel));
+                            result.Add(new ContourSegment(bevel, outerSegment.Start));
+                        }
+                        else if (leftT2Bevel)
+                        {
+                            var innerArc = FindArcBetweenPoints(innerContour, outerSegment.Start, outerSegment.Start, 0.1);
+                            if (innerArc != null && innerArc.Center.HasValue)
+                            {
+                                XPoint innerPointOnArc = GetPointOnArcAtAngle(innerArc, outerSegment.Start);
+                                XPoint bevel = GetT3BevelPoint(outerSegment.Start, innerPointOnArc, outerSegment, innerContour);
+                                result.Add(new ContourSegment(innerPointOnArc, bevel));
+                                result.Add(new ContourSegment(bevel, outerSegment.Start));
+                            }
+                            else
+                            {
+                                result.Add(new ContourSegment(innerSegment.Start, outerSegment.Start));
+                            }
+                        }
+                        else if (leftT3Bevel)
+                        {
+                            var (pointOnOuter, segment) = FindIntersectionWithOuterContour(
+                                outerSegment.Start, innerSegment.Start, outerContour, true);
+
+                            if (segment != null)
+                            {
+                                result.Add(new ContourSegment(innerSegment.Start, pointOnOuter));
+                                result.Add(new ContourSegment(pointOnOuter, outerSegment.Start));
+                            }
+                            else if (Distance(pointOnOuter, outerSegment.Start) > 0.1 && pointOnOuter.Y < outerSegment.Start.Y)
+                            {
+                                result.Add(new ContourSegment(innerSegment.Start, pointOnOuter));
+                                result.Add(new ContourSegment(pointOnOuter, outerSegment.Start));
+                            }
+                            else
+                            {
+                                result.Add(new ContourSegment(innerSegment.Start, outerSegment.Start));
+                            }
+                        }
+                        else
+                        {
+                            result.Add(new ContourSegment(innerSegment.Start, outerSegment.Start));
+                        }
+
+                        return result;
+                    }
+                }
+
+                // ============================================================
+                // PRZYPADEK 2: Standardowa ścieżka dla linii
+                // ============================================================
+                var adjustedVertices = new List<XPoint>(wierzcholki);
+
+                _logger.LogDebug(
+                   $"🔍 Build4SegmentContour: element={numerElemntu}, " +
+                   $"strona={_stronaElementu}, leftJoin={leftJoin}, rightJoin={rightJoin}");
+
+                for (int i = 0; i < adjustedVertices.Count; i++)
+                {
+                    _logger.LogDebug(
+                        $"   V[{i}] = ({adjustedVertices[i].X:F3}; " +
+                        $"{adjustedVertices[i].Y:F3})");
+                }
+
+                bool tylkoLinie = CzyObaKonceWspolnyFragmentTylkoLinie(
+                    adjustedVertices, outerContour, innerContour, sourceIndex);
+
+                _logger.LogDebug(
+                    $"   CzyObaKonceWspolnyFragmentTylkoLinie={tylkoLinie}");
+
+                if (tylkoLinie && adjustedVertices.Count == 4)
+                {
+                    _logger.LogDebug($"🟢 Build4SegmentContour ELEMENT {numerElemntu}: linie.");
+                    return new List<ContourSegment>
+            {
+                new ContourSegment(adjustedVertices[0], adjustedVertices[1]),
+                new ContourSegment(adjustedVertices[1], adjustedVertices[2]),
+                new ContourSegment(adjustedVertices[2], adjustedVertices[3]),
+                new ContourSegment(adjustedVertices[3], adjustedVertices[0])
+            };
+                }
+
+                if (outerContour != null && innerContour != null &&
+                    outerContour.Count == innerContour.Count &&
+                    sourceIndex >= 0 && sourceIndex < outerContour.Count &&
+                    outerContour[sourceIndex].Type == SegmentType.Line)
+                {
+                    if (outerContour[previousIndex].Type == SegmentType.Arc &&
+                        innerContour[previousIndex].Type == SegmentType.Arc)
+                    {
+                        ReplaceNearestPoint(adjustedVertices, outerContour[previousIndex].End);
+                        ReplaceNearestPoint(adjustedVertices, innerContour[previousIndex].End);
+                    }
+
+                    if (outerContour[nextIndex].Type == SegmentType.Arc &&
+                        innerContour[nextIndex].Type == SegmentType.Arc)
+                    {
+                        ReplaceNearestPoint(adjustedVertices, outerContour[nextIndex].Start);
+                        ReplaceNearestPoint(adjustedVertices, innerContour[nextIndex].Start);
+                    }
+                }
+
+                RotateContourSegments(adjustedVertices, Corner.BottomLeft, clockwise: true);
+                _logger.LogDebug($"   Po rotacji: V0={adjustedVertices[0]}, V1={adjustedVertices[1]}, V2={adjustedVertices[2]}, V3={adjustedVertices[3]}");
+
+                // ============================================================
+                // Budowa segmentów: górna/dolna krawędź może być WIELOMA segmentami
+                // (np. dwa łuki A0+A1). Używamy PEŁNEGO outerContour/innerContour,
+                // bo filteredOuter/filteredInner gubią łuki leżące na górze.
+                // ============================================================
+                var segZewnetrzne = BuildSegmentsBetweenPoints(adjustedVertices[0], adjustedVertices[1], outerContour);
+                var segWewnetrzne = BuildSegmentsBetweenPoints(adjustedVertices[2], adjustedVertices[3], innerContour);
+
+                // PRZYPADEK 2.4: T5 — słupek stały
+                bool isT5 = leftJoin == "T5" || rightJoin == "T5";
+                if (isT5 && adjustedVertices.Count >= 6)
+                {
+                    var contoursForT5 = new List<ContourSegment>(outerContour.Count + innerContour.Count);
+                    contoursForT5.AddRange(outerContour);
+                    contoursForT5.AddRange(innerContour);
+
+                    var firstEnd = BuildSegmentWithArc(adjustedVertices[0], adjustedVertices[1], contoursForT5);
+                    var secondEnd1 = BuildSegmentWithArc(adjustedVertices[2], adjustedVertices[3], contoursForT5);
+                    var secondEnd2 = BuildSegmentWithArc(adjustedVertices[4], adjustedVertices[5], contoursForT5);
+
+                    return new List<ContourSegment>
+            {
+                firstEnd,
+                new ContourSegment(adjustedVertices[1], adjustedVertices[2]),
+                secondEnd1,
+                new ContourSegment(adjustedVertices[3], adjustedVertices[4]),
+                secondEnd2,
+                new ContourSegment(adjustedVertices[5], adjustedVertices[0]),
+            };
+                }
+
+                // PRZYPADEK 2.5: T3 dla skrzydła
+                bool isSkrzydloPion = (_stronaElementu == "Lewa" || _stronaElementu == "Prawa") &&
+                                      (leftJoin == "T3" || rightJoin == "T3");
+
+                if (isSkrzydloPion)
+                {
+                    var result = new List<ContourSegment>();
+                    result.Add(new ContourSegment(adjustedVertices[0], adjustedVertices[1]));
+
+                    if (leftJoin == "T3" && _stronaElementu == "Prawa")
+                    {
+                        var (intersection, segment) = FindIntersectionWithOuterContour(
+                            adjustedVertices[0], adjustedVertices[1], outerContour, true);
+
+                        if (segment != null)
+                            result.Add(new ContourSegment(intersection, adjustedVertices[2],
+                                segment.Center, segment.Radius, segment.CounterClockwise));
+                        else
+                            result.Add(new ContourSegment(adjustedVertices[1], adjustedVertices[2]));
+                    }
+                    else if (rightJoin == "T3" && _stronaElementu == "Lewa")
+                    {
+                        var (intersection, segment) = FindIntersectionWithOuterContour(
+                            adjustedVertices[3], adjustedVertices[2], outerContour, true);
+
+                        if (segment != null)
+                            result.Add(new ContourSegment(adjustedVertices[2], intersection,
+                                segment.Center, segment.Radius, segment.CounterClockwise));
+                        else
+                            result.Add(new ContourSegment(adjustedVertices[1], adjustedVertices[2]));
+                    }
+                    else
+                    {
+                        result.Add(new ContourSegment(adjustedVertices[1], adjustedVertices[2]));
+                    }
+
+                    result.Add(new ContourSegment(adjustedVertices[2], adjustedVertices[3]));
+                    result.Add(new ContourSegment(adjustedVertices[3], adjustedVertices[0]));
+
+                    return result;
+                }
+
+                // PRZYPADEK 3: T1 z łukiem
+                bool isBottomElement = _stronaElementu == "Dół";
+
+                bool t1AfterArc = !isBottomElement && sourceIndex >= 0 &&
+                    outerContour != null && sourceIndex < outerContour.Count && outerContour.Count > 0 &&
+                    leftJoin == "T1" && outerContour[(sourceIndex - 1 + outerContour.Count) % outerContour.Count].Type == SegmentType.Arc;
+
+                bool t1BeforeArc = !isBottomElement && sourceIndex >= 0 &&
+                    outerContour != null && sourceIndex < outerContour.Count && outerContour.Count > 0 &&
+                    rightJoin == "T1" && outerContour[(sourceIndex + 1) % outerContour.Count].Type == SegmentType.Arc;
+
+                if (t1AfterArc)
+                {
+                    var outerArcSegment = outerContour[previousIndex];
+                    XPoint bevel = GetT1BevelPoint(adjustedVertices[2], adjustedVertices[1], outerArcSegment, outerContour);
+
+                    var result = new List<ContourSegment>();
+                    result.AddRange(segZewnetrzne);
+                    result.Add(new ContourSegment(adjustedVertices[1], bevel));
+                    result.Add(new ContourSegment(bevel, adjustedVertices[2]));
+                    result.AddRange(segWewnetrzne);
+                    result.Add(new ContourSegment(adjustedVertices[3], adjustedVertices[0]));
+                    return result;
+                }
+
+                if (t1BeforeArc)
+                {
+                    var outerArcSegment = outerContour[nextIndex];
+                    XPoint bevel = GetT1BevelPoint(adjustedVertices[1], adjustedVertices[2], outerArcSegment, outerContour);
+
+                    var result = new List<ContourSegment>();
+                    result.AddRange(segZewnetrzne);
+                    result.Add(new ContourSegment(adjustedVertices[1], bevel));
+                    result.Add(new ContourSegment(bevel, adjustedVertices[2]));
+                    result.AddRange(segWewnetrzne);
+                    result.Add(new ContourSegment(adjustedVertices[3], adjustedVertices[0]));
+                    return result;
+                }
+
+                // PRZYPADEK 4: Standardowy kontur 4-segmentowy (z możliwością wielu łuków)
+                var finalResult = new List<ContourSegment>();
+                finalResult.AddRange(segZewnetrzne);
+                finalResult.Add(new ContourSegment(adjustedVertices[1], adjustedVertices[2]));
+                finalResult.AddRange(segWewnetrzne);
+                finalResult.Add(new ContourSegment(adjustedVertices[3], adjustedVertices[0]));
+                return finalResult;
+            }
+            catch (Exception ex)
+            {
+                BledySystemowe.Add(
+                    $"❌ Build4SegmentContour: błąd przetwarzania elementu {numerElemntu}: {ex.Message}");
+                _logger.LogError(ex, $"Build4SegmentContour: błąd przetwarzania elementu {numerElemntu}");
+                return new List<ContourSegment>();
+            }
+        }
+
         private List<ContourSegment> GetSegmentsForSide(List<ContourSegment> contour, string strona)
         {
             if (contour == null || contour.Count == 0) return contour;
@@ -4681,6 +4887,14 @@ namespace GEORGE.Client.Pages.Okna
             return result.Count > 0 ? result : contour.ToList();
         }
 
+        /// <summary>
+        /// Znajduje segment, którego Start jest w odległości < tolerance od 'point'.
+        /// </summary>
+        private ContourSegment FindSegmentStartingAt(
+            List<ContourSegment> segments, XPoint point, double tolerance)
+        {
+            return segments.FirstOrDefault(s => Distance(s.Start, point) < tolerance);
+        }
         // ============================================================
         // BuildSegmentWithArc / IsPointOnAngularSweep / PositiveAngleDelta
         // ============================================================
@@ -4695,6 +4909,7 @@ namespace GEORGE.Client.Pages.Okna
             bool followsSourceDirection = IsPointOnAngularSweep(
                 end, start, arc.End, arc.Center.Value,
                 arc.CounterClockwise, arc.Radius, tolerance);
+
 
             return new ContourSegment(
                 start, end, arc.Center, arc.Radius,
