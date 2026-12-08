@@ -284,7 +284,11 @@ namespace GEORGE.Client.Pages.Models
 
         public List<(XPoint Start, XPoint End)> GetEdges()
         {
-            var v = GetVertices();
+            // ⭐ Użyj dużej precyzji aproksymacji łuku (64+ segmentów)
+            //    dla dokładnego przycinania linii do łuku
+            int precyzjaSegmentow = Math.Max(_iloscElementowLuki, 64);
+            var v = GenerateCompleteOutline(precyzjaSegmentow);
+
             var edges = new List<(XPoint, XPoint)>();
             for (int i = 0; i < v.Count - 1; i++)
                 edges.Add((v[i], v[i + 1]));

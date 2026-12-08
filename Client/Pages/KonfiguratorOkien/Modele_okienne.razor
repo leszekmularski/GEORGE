@@ -5504,6 +5504,7 @@
                 await Task.Yield();
                 OgraniczRegionyDoGabarytuOkna(_regionsSkrzydlo, nowaSzer, nowaWys);
                 await Task.Yield();
+
                 // 3. ⭐ KRYTYCZNE: zaktualizuj cache — bez tego DRUGI zapis
                 //    użyje starych wymiarów jako bazy i podwójnie przeskaluje
                 _staraSzerokoscPrzedZmiana = nowaSzer;
@@ -5524,6 +5525,14 @@
                 foreach (var shape in ShapeService.Shapes)
                 {
                     if (shape == null) continue;
+    
+                    if (shape is XCircleShape circle)
+                    {
+                        // ⭐ Okrąg: średnica = min(nowaSzer, nowaWys) – mieści się w oknie
+                        circle.Radius = Math.Min(nowaSzer, nowaWys) / 2;
+                        continue;
+                    }
+    
                     shape.Szerokosc = nowaSzer;
                     shape.Wysokosc = nowaWys;
                 }
@@ -5584,22 +5593,64 @@
         }
     }
 
-    private static void SkalujRegionyWMiejscu(List<ShapeRegion> regions, double scaleX, double scaleY)
+
+    private static void SkalujRegionyWMiejscu(
+        List<ShapeRegion> regions,
+        double scaleX,
+        double scaleY)
     {
-        if (regions == null || regions.Count == 0) return;
-        if (Math.Abs(scaleX - 1.0) < 1e-9 && Math.Abs(scaleY - 1.0) < 1e-9) return;
+        if (regions == null || regions.Count == 0)
+            return;
+
+        if (Math.Abs(scaleX - 1.0) < 1e-9 &&
+            Math.Abs(scaleY - 1.0) < 1e-9)
+            return;
 
         foreach (var region in regions)
         {
-            if (region.Wierzcholki != null)
-                region.Wierzcholki = region.Wierzcholki
-                    .Select(p => new XPoint(p.X * scaleX, p.Y * scaleY)).ToList();
+            if (region == null)
+                continue;
 
+            // Wierzchołki główne
+            if (region.Wierzcholki != null)
+            {
+                region.Wierzcholki = region.Wierzcholki
+                    .Select(p => new XPoint(
+                        p.X * scaleX,
+                        p.Y * scaleY))
+                    .ToList();
+            }
+
+            // Kontur główny
             if (region.Kontur != null)
+            {
                 region.Kontur = region.Kontur
-                    .Select(s => SkalujSegment(s, scaleX, scaleY)).ToList();
+                    .Select(s => SkalujSegment(s, scaleX, scaleY))
+                    .ToList();
+            }
+
+            // Wierzchołki wewnętrzne
+            if (region.WierzcholkiWenetrznePodRysunek != null)
+            {
+                region.WierzcholkiWenetrznePodRysunek =
+                    region.WierzcholkiWenetrznePodRysunek
+                        .Select(p => new XPoint(
+                            p.X * scaleX,
+                            p.Y * scaleY))
+                        .ToList();
+            }
+
+            // Kontur wewnętrzny
+            if (region.KonturWenetrznyPodRysunek != null)
+            {
+                region.KonturWenetrznyPodRysunek =
+                    region.KonturWenetrznyPodRysunek
+                        .Select(s => SkalujSegment(s, scaleX, scaleY))
+                        .ToList();
+            }
         }
     }
+
 
     /// <summary>
     /// Końcowe zabezpieczenie po zmianie gabarytu. Linia podziału nie może
@@ -12097,7 +12148,7 @@
 
         // Rysowanie tekstu
         await context.SaveAsync();
-        await context.SetFontAsync(smalltext ? "bold 18px Arial" : "bold 28px Arial");
+        await context.SetFontAsync(smalltext ? "bold 12px Arial" : "bold 22px Arial");
         await context.SetFillStyleAsync("black");
         await context.SetTextAlignAsync(TextAlign.Center);
         await context.SetTextBaselineAsync(TextBaseline.Middle);

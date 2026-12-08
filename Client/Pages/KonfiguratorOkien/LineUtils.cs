@@ -71,6 +71,7 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         {
             return shape switch
             {
+                XCircleShape c => GetCircleEdges(c, segments: 64),
                 XTriangleShape t => t.GetEdges(),
                 XTrapezoidShape trap => trap.GetEdges(),
                 XHouseShape h => h.GetEdges(),
@@ -79,6 +80,28 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
                 XRoundedRectangleShape rr => rr.GetEdges(),
                 _ => GetBoundingBoxEdges(bbox)
             };
+        }
+
+    private static List<(XPoint Start, XPoint End)> GetCircleEdges(
+    XCircleShape circle, int segments)
+        {
+            var edges = new List<(XPoint, XPoint)>();
+            double cx = circle.X;
+            double cy = circle.Y;
+            double r = circle.Radius;
+            double step = 2 * Math.PI / segments;
+
+            XPoint prev = new XPoint(cx + r, cy);
+
+            for (int i = 1; i <= segments; i++)
+            {
+                double angle = i * step;
+                XPoint next = new XPoint(cx + r * Math.Cos(angle), cy + r * Math.Sin(angle));
+                edges.Add((prev, next));
+                prev = next;
+            }
+
+            return edges;
         }
 
         private static List<(XPoint Start, XPoint End)> GetBoundingBoxEdges(BoundingBox bbox)
@@ -446,41 +469,59 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         }
 
         private static async Task ShortenLineInsideShapeForBoundary(
-            XLineShape line, IShapeDC shape, double scaleFactor)
+        XLineShape line, IShapeDC shape, double scaleFactor)
         {
-            await ShortenLineToBoundingBox(line, shape.GetBoundingBox(), scaleFactor);
-
             switch (shape)
             {
                 case XCircleShape circle:
-                    await ShortenLineInsideCircle(line, circle);
+                    // ⭐ NIE przycinaj do bbox – okrąg to nie kwadrat!
+                    //    Użyj okręgu z pełnym zakresem t (rozciąga lub przycina)
+                    await ExtendOrShortenLineToCircle(line,
+                        new XPoint(circle.X, circle.Y),
+                        circle.Radius);
                     break;
+
                 case XTriangleShape triangle:
+                    await ShortenLineToBoundingBox(line, shape.GetBoundingBox(), scaleFactor);
                     await ShortenLineInsidePolygon(line, triangle.GetVertices());
                     break;
+
                 case XHouseShape house:
+                    await ShortenLineToBoundingBox(line, shape.GetBoundingBox(), scaleFactor);
                     await ShortenLineToShape(line, house.GetEdges());
                     break;
+
                 case XRoundedTopRectangleShape rounded:
-                    await ShortenLineInsideEdges(line, rounded.GetEdges(),
+                    await ExtendOrShortenLineToCircle(line,
                         new XPoint(rounded.X + rounded.Width / 2, rounded.Y + rounded.Radius),
-                        rounded.Radius);
+                        rounded.Radius,
+                        arcBaseY: rounded.Y + rounded.Radius);
+                    await ShortenLineToBoundingBox(line, shape.GetBoundingBox(), scaleFactor);
                     break;
+
                 case XRoundedTopRectangleShapeFixed roundedf:
-                    await ShortenLineInsideEdges(line, roundedf.GetEdges(),
+                    await ExtendOrShortenLineToCircle(line,
                         new XPoint(roundedf.X + roundedf.Width / 2, roundedf.Y + roundedf.Radius),
-                        roundedf.Radius);
+                        roundedf.Radius,
+                        arcBaseY: roundedf.Y + roundedf.ArcHeight);
+                    await ShortenLineToBoundingBox(line, shape.GetBoundingBox(), scaleFactor);
                     break;
+
                 case XRoundedRectangleShape roundedRect:
-                    await ShortenLineInsideEdges(line, roundedRect.GetEdges(),
+                    await ExtendOrShortenLineToCircle(line,
                         new XPoint(roundedRect.X + roundedRect.Width / 2, roundedRect.Y + roundedRect.Radius),
-                        roundedRect.Radius);
+                        roundedRect.Radius,
+                        arcBaseY: roundedRect.Y + roundedRect.Radius);
+                    await ShortenLineToBoundingBox(line, shape.GetBoundingBox(), scaleFactor);
                     break;
+
                 case XTrapezoidShape trap:
+                    await ShortenLineToBoundingBox(line, shape.GetBoundingBox(), scaleFactor);
                     await ShortenLineToShape(line, trap.GetEdges());
                     break;
+
                 default:
-                    // Prostokąt, kwadrat – bbox już przyciął
+                    await ShortenLineToBoundingBox(line, shape.GetBoundingBox(), scaleFactor);
                     break;
             }
         }
@@ -926,6 +967,65 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
             return inside;
         }
 
+        /// <summary>
+        /// Ustawia końce linii na przecięcia z okręgiem (łukiem).
+        /// Działa zarówno dla linii za krótkich (rozciąga), jak i za długich (przycina).
+        /// Filtr arcBaseY ogranicza do górnej części okręgu (części łuku).
+        /// </summary>
+        public static async Task ExtendOrShortenLineToCircle(
+    XLineShape line,
+    XPoint arcCenter, double radius, double? arcBaseY = null)
+        {
+            double dx = line.X2 - line.X1;
+            double dy = line.Y2 - line.Y1;
+            if (Math.Abs(dx) < 1e-9 && Math.Abs(dy) < 1e-9) return;
+
+            double fx = line.X1 - arcCenter.X;
+            double fy = line.Y1 - arcCenter.Y;
+
+            double a = dx * dx + dy * dy;
+            double b = 2 * (fx * dx + fy * dy);
+            double c = (fx * fx + fy * fy) - (radius * radius);
+
+            double discriminant = b * b - 4 * a * c;
+            if (discriminant < 0) return;
+
+            discriminant = Math.Sqrt(discriminant);
+            double t1 = (-b - discriminant) / (2 * a);
+            double t2 = (-b + discriminant) / (2 * a);
+
+            var candidates = new List<(double T, double X, double Y)>();
+
+            void TryAdd(double t)
+            {
+                double ix = line.X1 + t * dx;
+                double iy = line.Y1 + t * dy;
+
+                // Filtr: tylko górna część okręgu (dla łuków); dla pełnego okręgu arcBaseY = null
+                if (arcBaseY.HasValue && iy > arcBaseY.Value + 0.001) return;
+
+                candidates.Add((t, ix, iy));
+            }
+
+            TryAdd(t1);
+            TryAdd(t2);
+
+            if (candidates.Count < 2) return;
+
+            var sorted = candidates.OrderBy(c => c.T).ToList();
+            var first = sorted.First();
+            var last = sorted.Last();
+
+            _logger.LogDebug($"[ExtendOrShortenLineToCircle] line=({line.X1:F1},{line.Y1:F1})→" +
+                             $"({line.X2:F1},{line.Y2:F1}) → " +
+                             $"({first.X:F1},{first.Y:F1})→({last.X:F1},{last.Y:F1})");
+
+            line.X1 = first.X;
+            line.Y1 = first.Y;
+            line.X2 = last.X;
+            line.Y2 = last.Y;
+        }
+
         public static async Task ShortenLineToShape(XLineShape line, List<(XPoint Start, XPoint End)> edges)
         {
             var intersections = new List<XPoint>();
@@ -1012,9 +1112,10 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         }
 
         public static async Task ShortenLineInsideEdges(
-            XLineShape line,
-            List<(XPoint Start, XPoint End)> edges,
-            XPoint arcCenter, double radius)
+        XLineShape line,
+        List<(XPoint Start, XPoint End)> edges,
+        XPoint arcCenter, double radius,
+        double? arcBaseY = null)
         {
             var intersections = new List<XPoint>();
 
@@ -1024,46 +1125,47 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
                                      line.X1, line.Y1, line.X2, line.Y2,
                                      out double ix, out double iy))
                 {
-                    if (IsPointOnSegment(edge.Start, edge.End, new XPoint(ix, iy)))
+                    if (intersections.All(p => Distance(p.X, p.Y, ix, iy) > 0.1))
                         intersections.Add(new XPoint(ix, iy));
                 }
-
-                await Task.CompletedTask;
             }
 
-            var arcIntersections = FindCircleLineIntersections(arcCenter, radius, line);
-            intersections.AddRange(arcIntersections);
-
-            intersections = intersections.Distinct()
+            intersections = intersections
+                .Distinct()
                 .OrderBy(p => Distance(line.X1, line.Y1, p.X, p.Y))
                 .ToList();
 
-            if (intersections.Count == 2)
+            if (intersections.Count >= 2)
             {
                 line.X1 = intersections[0].X;
                 line.Y1 = intersections[0].Y;
-                line.X2 = intersections[1].X;
-                line.Y2 = intersections[1].Y;
+                line.X2 = intersections[^1].X;
+                line.Y2 = intersections[^1].Y;
             }
             else if (intersections.Count == 1)
             {
-                if (IsPointInsideEdges(line.X1, line.Y1, edges, arcCenter, radius))
+                bool startInside = IsPointInsideEdges(line.X1, line.Y1, edges);
+                bool endInside = IsPointInsideEdges(line.X2, line.Y2, edges);
+
+                if (startInside && !endInside)
                 {
                     line.X2 = intersections[0].X;
                     line.Y2 = intersections[0].Y;
                 }
-                else
+                else if (!startInside && endInside)
                 {
                     line.X1 = intersections[0].X;
                     line.Y1 = intersections[0].Y;
                 }
             }
+
+            await Task.CompletedTask;
         }
 
         private static bool IsPointInsideEdges(
-            double x, double y,
-            List<(XPoint Start, XPoint End)> edges,
-            XPoint? arcCenter = null, double arcRadius = 0)
+        double x, double y,
+        List<(XPoint Start, XPoint End)> edges,
+        XPoint? arcCenter = null, double arcRadius = 0)
         {
             int intersections = 0;
 
@@ -1079,13 +1181,7 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
                 }
             }
 
-            if (arcCenter.HasValue)
-            {
-                double dx = x - arcCenter.Value.X;
-                double dy = y - arcCenter.Value.Y;
-                if (dx * dx + dy * dy <= arcRadius * arcRadius) return true;
-            }
-
+            // ⭐ USUŃ check arcCenter – fałszywie klasyfikuje punkty na okręgu
             return (intersections % 2) == 1;
         }
 
@@ -1169,7 +1265,7 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         {
             double dx = x - circle.X;
             double dy = y - circle.Y;
-            return (dx * dx + dy * dy) <= (circle.Radius * circle.Radius);
+            return (dx * dx + dy * dy) < (circle.Radius * circle.Radius) - 0.001;
         }
 
         // =====================================================================

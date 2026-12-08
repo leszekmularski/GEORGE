@@ -388,7 +388,9 @@ namespace GEORGE.Client.Pages.Models
 
         public List<(XPoint Start, XPoint End)> GetEdges()
         {
-            var v = GetVertices();
+            int precyzjaSegmentow = Math.Max(IloscElementowLuki, 64);
+            var v = GenerateCompleteOutline(precyzjaSegmentow);
+
             var edges = new List<(XPoint, XPoint)>();
             for (int i = 0; i < v.Count - 1; i++)
                 edges.Add((v[i], v[i + 1]));

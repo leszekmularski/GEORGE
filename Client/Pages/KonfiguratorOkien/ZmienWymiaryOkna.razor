@@ -679,7 +679,6 @@ else
                     <AntDesign.InputNumber @bind-Value="Model.GruboscPakietu"
                                            Style="flex: 1;"
                                            OnChange="async (float value) => await ZapiszDoRodzica()" />
-                    <INOUT_KALKULATOR @bind-WynikFloat="Model.GruboscPakietu" _sizeButton="Large" Naglowek="Grubość pakietu" />
                 </div>
 
                 <div style="display: flex; align-items: center; gap: 5px; margin-bottom: 10px;">
@@ -687,15 +686,13 @@ else
                     <AntDesign.InputNumber @bind-Value="Model.WspolczynnikPrzepuszczalnosciCieplaSzyby"
                                            Style="flex: 1;"
                                            OnChange="async (float value) => await ZapiszDoRodzica()" />
-                    <INOUT_KALKULATOR @bind-WynikFloat="Model.WspolczynnikPrzepuszczalnosciCieplaSzyby" _sizeButton="Large" Naglowek="Uw szyby" />
-                </div>
+                  </div>
 
                 <div style="display: flex; align-items: center; gap: 5px; margin-bottom: 10px;">
                     <label style="width: 150px;">Uw okna</label>
                     <AntDesign.InputNumber @bind-Value="Model.WspolczynnikPrzepuszczalnosciCieplaOkna"
                                            Style="flex: 1;"
                                            OnChange="async (float value) => await ZapiszDoRodzica()" />
-                    <INOUT_KALKULATOR @bind-WynikFloat="Model.WspolczynnikPrzepuszczalnosciCieplaOkna" _sizeButton="Large" Naglowek="Uw okna" />
                 </div>
             </AntDesign.TabPane>
 
@@ -892,21 +889,60 @@ else
         var prop = Model.EditableProperties[index];
         var lbl = prop.Label?.ToLower() ?? "";
         bool czyX = lbl.StartsWith("x1") || lbl.StartsWith("x2");
+        bool czyY = lbl.StartsWith("y1") || lbl.StartsWith("y2")
+                 || lbl.Contains("w osi y1") || lbl.Contains("w osi y2");
 
         Model.UpdateEditableProperty(index, value);
 
-        Console.WriteLine($"🔵 HandleLiniaPionowaChange: index={index}, label='{prop.Label}', value={value}, czyX: {czyX}");
-        Console.WriteLine($"🔵 HandleLiniaPionowaChange: lbl: {lbl}");
-
-        // ⭐ Jeśli edytowano X pionowej i jest konflikt SplitGroupId z inną pionową
-        //    o innym X — rozdziel grupy
         if (czyX && !string.IsNullOrEmpty(prop.SplitGroupId))
-        {
             RozdzielKonfliktGrupPionowych(prop.SplitGroupId!);
-        }
+
+        // ⭐ KLUCZOWE: zsynchronizuj linie (shapes) z modelem
+        SynchronizujShapesZModelem();
+
+        // ⭐ KLUCZOWE: dopasuj linie do styczności z regionami / innymi liniami
+        if (czyX || czyY)
+            await LineUtils.ExtendOrShortenLinesWithTangencyAsync(ShapeService.Shapes, 0.5);
+
+        // ⭐ Zaktualizuj model z powrotem na podstawie shapes
+        //    (jeśli ExtendOrShorten zmieniło Y1/Y2 linii, to trzeba to odzwierciedlić w modelu)
+        AktualizujModelZShapes();
 
         StateHasChanged();
-        await Task.CompletedTask;
+    }
+
+    private void SynchronizujShapesZModelem()
+    {
+        // Dla każdej właściwości — znajdź XLineShape po ShapeId i zaktualizuj punkty
+        foreach (var prop in Model.EditableProperties.Where(p => p.ShapeId != null))
+        {
+            var line = ShapeService.Shapes.OfType<XLineShape>()
+                .FirstOrDefault(l => l.ID == prop.ShapeId);
+            if (line == null) continue;
+
+            var lbl = prop.Label?.ToLower() ?? "";
+            if (lbl.StartsWith("x1") || lbl.Contains("w osi x1")) line.X1 = prop.Value;
+            else if (lbl.StartsWith("x2") || lbl.Contains("w osi x2")) line.X2 = prop.Value;
+            else if (lbl.StartsWith("y1") || lbl.Contains("w osi y1")) line.Y1 = prop.Value;
+            else if (lbl.StartsWith("y2") || lbl.Contains("w osi y2")) line.Y2 = prop.Value;
+        }
+    }
+
+    private void AktualizujModelZShapes()
+    {
+        foreach (var line in ShapeService.Shapes.OfType<XLineShape>())
+        {
+            foreach (var (index, prop) in Model.EditableProperties.Select((p, i) => (i, p)))
+            {
+                if (prop.ShapeId != line.ID) continue;
+
+                var lbl = prop.Label?.ToLower() ?? "";
+                if (lbl.StartsWith("x1") || lbl.Contains("w osi x1")) Model.UpdateEditableProperty(index, line.X1);
+                else if (lbl.StartsWith("x2") || lbl.Contains("w osi x2")) Model.UpdateEditableProperty(index, line.X2);
+                else if (lbl.StartsWith("y1") || lbl.Contains("w osi y1")) Model.UpdateEditableProperty(index, line.Y1);
+                else if (lbl.StartsWith("y2") || lbl.Contains("w osi y2")) Model.UpdateEditableProperty(index, line.Y2);
+            }
+        }
     }
 
     private void RozdzielKonfliktGrupPionowych(string groupId)
@@ -966,20 +1002,15 @@ else
         var prop = Model.EditableProperties[index];
         var lbl = prop.Label?.ToLower() ?? "";
 
-        Console.WriteLine($"🟢 HandleLiniaPoziomaChange: index={index}, label='{prop.Label}', value={value}");
-
-        // 1. Zapisz wartość
         Model.UpdateEditableProperty(index, value);
 
-        // 2. Rozpoznaj którą właściwość edytowano
-        bool czyY = lbl.StartsWith("y1") || lbl.StartsWith("y2") ||
-                    lbl.Contains("w osi y1") || lbl.Contains("w osi y2");
+        bool czyX = lbl.StartsWith("x1") || lbl.StartsWith("x2");
+        bool czyY = lbl.StartsWith("y1") || lbl.StartsWith("y2")
+                 || lbl.Contains("w osi y1") || lbl.Contains("w osi y2");
 
-        if (czyY)
-        {
-            // ⭐ KLUCZOWE: propaguj styczność — pionowe końce dopasuj do poziomych
-            await PropagujStycznoscPionowychDoPoziomychAsync();
-        }
+        // ⭐ KLUCZOWE: po zmianie X lub Y poziomej — propaguj styczność
+        if (czyX || czyY)
+            await PropagujStycznoscWszystkichLiniiAsync();
 
         StateHasChanged();
     }
@@ -1745,5 +1776,153 @@ else
         _calculatorVisible = false;
         _currentEditingIndex = -1;
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Dla każdej pionowej: Y1 = najbliższa granica (pozioma lub 0/Wysokosc) poniżej aktualnego Y1,
+    ///                     Y2 = najbliższa granica powyżej aktualnego Y2.
+    /// Dla każdej poziomej: X1 = najbliższa granica (pionowa lub 0/Szerokosc) po lewej,
+    ///                     X2 = najbliższa granica po prawej.
+    /// Styczność: linia jest styczna z inną linią, jeśli ich współrzędne są równe (±tolerancja).
+    /// </summary>
+    private async Task PropagujStycznoscWszystkichLiniiAsync()
+    {
+        if (Model?.EditableProperties == null) return;
+
+        const double tolerancja = 0.5;
+
+        // ──────────────────────────────────────────────────────────────
+        // 1. Zbierz AKTUALNE pozycje wszystkich linii
+        // ──────────────────────────────────────────────────────────────
+        var pionowe = Model.EditableProperties
+            .Select((p, i) => (Index: i, Prop: p))
+            .Where(x => x.Prop.IsPionowa &&
+                        (x.Prop.SplitGroupId ?? x.Prop.ShapeId) != null)
+            .GroupBy(x => x.Prop.SplitGroupId ?? x.Prop.ShapeId!)
+            .Select(g => new
+            {
+                GroupId = g.Key,
+                X1Indexes = g.Where(x => x.Prop.Label?.ToLower().StartsWith("x1") == true
+                                      || x.Prop.Label?.ToLower().Contains("w osi x1") == true)
+                             .Select(x => x.Index).ToList(),
+                X2Indexes = g.Where(x => x.Prop.Label?.ToLower().StartsWith("x2") == true
+                                      || x.Prop.Label?.ToLower().Contains("w osi x2") == true)
+                             .Select(x => x.Index).ToList(),
+                Y1Indexes = g.Where(x => x.Prop.Label?.ToLower().StartsWith("y1") == true
+                                      || x.Prop.Label?.ToLower().Contains("w osi y1") == true)
+                             .Select(x => x.Index).ToList(),
+                Y2Indexes = g.Where(x => x.Prop.Label?.ToLower().StartsWith("y2") == true
+                                      || x.Prop.Label?.ToLower().Contains("w osi y2") == true)
+                             .Select(x => x.Index).ToList(),
+            })
+            .Where(g => g.X1Indexes.Any() && g.Y1Indexes.Any() && g.Y2Indexes.Any())
+            .ToList();
+
+        var poziome = Model.EditableProperties
+            .Select((p, i) => (Index: i, Prop: p))
+            .Where(x => x.Prop.IsPozioma &&
+                        (x.Prop.SplitGroupId ?? x.Prop.ShapeId) != null)
+            .GroupBy(x => x.Prop.SplitGroupId ?? x.Prop.ShapeId!)
+            .Select(g => new
+            {
+                GroupId = g.Key,
+                X1Indexes = g.Where(x => x.Prop.Label?.ToLower().StartsWith("x1") == true
+                                      || x.Prop.Label?.ToLower().Contains("w osi x1") == true)
+                             .Select(x => x.Index).ToList(),
+                X2Indexes = g.Where(x => x.Prop.Label?.ToLower().StartsWith("x2") == true
+                                      || x.Prop.Label?.ToLower().Contains("w osi x2") == true)
+                             .Select(x => x.Index).ToList(),
+                Y1Indexes = g.Where(x => x.Prop.Label?.ToLower().StartsWith("y1") == true
+                                      || x.Prop.Label?.ToLower().Contains("w osi y1") == true)
+                             .Select(x => x.Index).ToList(),
+                Y2Indexes = g.Where(x => x.Prop.Label?.ToLower().StartsWith("y2") == true
+                                      || x.Prop.Label?.ToLower().Contains("w osi y2") == true)
+                             .Select(x => x.Index).ToList(),
+            })
+            .Where(g => g.X1Indexes.Any() && g.X2Indexes.Any() && g.Y1Indexes.Any())
+            .ToList();
+
+        // ──────────────────────────────────────────────────────────────
+        // 2. Dla każdej pionowej — dopasuj Y1/Y2
+        // ──────────────────────────────────────────────────────────────
+        foreach (var p in pionowe)
+        {
+            double xPion = Model.GetPropertyValue(p.X1Indexes[0]);
+            double y1 = Model.GetPropertyValue(p.Y1Indexes[0]);
+            double y2 = Model.GetPropertyValue(p.Y2Indexes[0]);
+
+            // Granice Y dostępne dla tej pionowej:
+            //   - 0 i Wysokosc (region okna)
+            //   - Y poziomych, które przecinają pionową w jej X
+            var graniceY = new List<double> { 0, Model.Wysokosc };
+
+            foreach (var h in poziome)
+            {
+                double hx1 = Model.GetPropertyValue(h.X1Indexes[0]);
+                double hx2 = Model.GetPropertyValue(h.X2Indexes[0]);
+                double hy = Model.GetPropertyValue(h.Y1Indexes[0]);
+
+                // Pozioma przecina pionową, jeśli jej zakres X zawiera xPion
+                if (hx1 - tolerancja <= xPion && xPion <= hx2 + tolerancja)
+                    graniceY.Add(hy);
+            }
+
+            graniceY = graniceY.Distinct().OrderBy(y => y).ToList();
+
+            // Y1: najbliższa granica <= aktualne y1 (z tolerancją)
+            var kandY1 = graniceY.Where(g => g <= y1 + tolerancja).ToList();
+            double noweY1 = kandY1.Any() ? kandY1.Max() : graniceY.First();
+
+            // Y2: najbliższa granica >= aktualne y2
+            var kandY2 = graniceY.Where(g => g >= y2 - tolerancja).ToList();
+            double noweY2 = kandY2.Any() ? kandY2.Min() : graniceY.Last();
+
+            if (noweY1 >= noweY2) continue;
+
+            foreach (var idx in p.Y1Indexes) Model.UpdateEditableProperty(idx, noweY1);
+            foreach (var idx in p.Y2Indexes) Model.UpdateEditableProperty(idx, noweY2);
+
+            Console.WriteLine($"📐 Pionowa {p.GroupId}: Y=[{y1:F0},{y2:F0}] → [{noweY1:F0},{noweY2:F0}]");
+        }
+
+        // ──────────────────────────────────────────────────────────────
+        // 3. Dla każdej poziomej — dopasuj X1/X2
+        // ──────────────────────────────────────────────────────────────
+        foreach (var h in poziome)
+        {
+            double yPoz = Model.GetPropertyValue(h.Y1Indexes[0]);
+            double x1 = Model.GetPropertyValue(h.X1Indexes[0]);
+            double x2 = Model.GetPropertyValue(h.X2Indexes[0]);
+
+            var graniceX = new List<double> { 0, Model.Szerokosc };
+
+            foreach (var p in pionowe)
+            {
+                double px = Model.GetPropertyValue(p.X1Indexes[0]);
+                double py1 = Model.GetPropertyValue(p.Y1Indexes[0]);
+                double py2 = Model.GetPropertyValue(p.Y2Indexes[0]);
+
+                // Pionowa przecina poziomą, jeśli jej zakres Y zawiera yPoz
+                if (py1 - tolerancja <= yPoz && yPoz <= py2 + tolerancja)
+                    graniceX.Add(px);
+            }
+
+            graniceX = graniceX.Distinct().OrderBy(x => x).ToList();
+
+            var kandX1 = graniceX.Where(g => g <= x1 + tolerancja).ToList();
+            double noweX1 = kandX1.Any() ? kandX1.Max() : graniceX.First();
+
+            var kandX2 = graniceX.Where(g => g >= x2 - tolerancja).ToList();
+            double noweX2 = kandX2.Any() ? kandX2.Min() : graniceX.Last();
+
+            if (noweX1 >= noweX2) continue;
+
+            foreach (var idx in h.X1Indexes) Model.UpdateEditableProperty(idx, noweX1);
+            foreach (var idx in h.X2Indexes) Model.UpdateEditableProperty(idx, noweX2);
+
+            Console.WriteLine($"📐 Pozioma {h.GroupId}: X=[{x1:F0},{x2:F0}] → [{noweX1:F0},{noweX2:F0}]");
+        }
+
+        await Task.CompletedTask;
     }
 }
