@@ -51,6 +51,7 @@ namespace GEORGE.Server.Controllers
                 // Sprawdzamy, czy lista jest pusta
                 if (zleceniaProdukcyjne == null || !zleceniaProdukcyjne.Any())
                 {
+
                     // Zwracamy NotFound z wiadomością
                     return NotFound("Nie znaleziono żadnych produktów dla podanego RowId.");
                 }
@@ -67,7 +68,7 @@ namespace GEORGE.Server.Controllers
         }
 
         [HttpGet("getzlecclickwew/{rowId}")]
-        public async Task<ActionResult<List<ZleceniaProdukcyjne>>> GetZlecClickWew(string rowId)
+        public async Task<ActionResult<List<ZleceniaProdukcyjneWew>>> GetZlecClickWew(string rowId)
         {
             try
             {
