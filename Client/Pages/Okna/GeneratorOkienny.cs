@@ -221,6 +221,7 @@ namespace GEORGE.Client.Pages.Okna
                             else
                             {
 
+
                                 punktyZLukami = await CalculateOffsetPolygonKonturSkrzydloAll(
                                  konturBase,
                                  (float)offsety.OffsetLeft,
@@ -647,6 +648,16 @@ namespace GEORGE.Client.Pages.Okna
                 BledySystemowe.Add($"❌ wewnetrznyKonturZLukami == null dla {regionId}");
                 return $"❌ wewnetrznyKonturZLukami == null dla {regionId}";
             }
+
+            // Kontur segmentowy jest źródłem prawdy dla regionów z łukami.
+            // CalculateOffsetPolygon liczy tylko wielokąt i dla łuku zwraca
+            // końce jego cięciwy. To rozjeżdżało punkty używane dalej do
+            // budowy elementu z końcami łuku w wewnetrznyKonturZLukami.
+            // Wierzchołki pobieramy więc bezpośrednio z segmentów offsetowego
+            // konturu, aby oba opisy przedstawiały tę samą geometrię.
+            wewnetrznyKontur = wewnetrznyKonturZLukami
+                .Select(segment => new XPoint(segment.Start.X, segment.Start.Y))
+                .ToList();
 
             if (liniaSzkleniaKontur == null)
             {
@@ -3559,7 +3570,6 @@ namespace GEORGE.Client.Pages.Okna
             return point;
         }
 
-
         private List<(XPoint Point, double T)> IntersectRayWithLineSegment(
             XPoint origin,
             double dx,
@@ -4556,7 +4566,7 @@ namespace GEORGE.Client.Pages.Okna
                             result = new List<ContourSegment>
                     {
                         new ContourSegment(outerSegment.Start, outerSegment.End,
-                            outerSegment.Center, outerSegment.Radius, false)
+                            outerSegment.Center, outerSegment.Radius, outerSegment.CounterClockwise)
                     };
 
                             XPoint bevel = GetT1BevelPoint(outerSegment.End, innerSegment.End, innerSegment, outerContour);
@@ -4568,7 +4578,7 @@ namespace GEORGE.Client.Pages.Okna
                             result = new List<ContourSegment>
                     {
                         new ContourSegment(outerSegment.Start, outerSegment.End,
-                            outerSegment.Center, outerSegment.Radius, false)
+                            outerSegment.Center, outerSegment.Radius, outerSegment.CounterClockwise)
                     };
 
                             var innerArc = FindArcBetweenPoints(innerContour, outerSegment.End, outerSegment.End, 0.1);
@@ -4589,15 +4599,24 @@ namespace GEORGE.Client.Pages.Okna
                             var (pointOnOuter, _) = FindIntersectionByAngleWithSegments(
                                 innerSegment.End, nextangleDegrees - 180, outerContour, 1000.0);
 
-                            var outerArc = BuildSegmentWithArc(outerSegment.Start, pointOnOuter, outerContour);
+                            // Punkt styku T3 może leżeć wewnątrz łuku albo na
+                            // kolejnym fragmencie łuku. BuildSegmentWithArc
+                            // zwraca wtedy linię, ponieważ szuka tylko jednego
+                            // łuku. Budujemy całą ścieżkę po konturze, aby
+                            // zachować A0/A1 górnego skrzydła.
+                            var outerArcs = BuildSegmentsBetweenPoints(
+                                outerSegment.Start, pointOnOuter, outerContour);
                             var rightSide = BuildSegmentWithArc(pointOnOuter, innerSegment.End, outerContour);
-                            var innerArc = BuildSegmentWithArc(innerSegment.End, innerSegment.Start, innerContour);
+                            var innerArcs = BuildSegmentsBetweenPoints(
+                                innerSegment.End, innerSegment.Start, innerContour);
                             var leftSide = BuildSegmentWithArc(innerSegment.Start, outerSegment.Start, innerContour);
 
-                            return new List<ContourSegment>
-                    {
-                        outerArc, rightSide, innerArc, leftSide
-                    };
+                            var resultT3 = new List<ContourSegment>();
+                            resultT3.AddRange(outerArcs);
+                            resultT3.Add(rightSide);
+                            resultT3.AddRange(innerArcs);
+                            resultT3.Add(leftSide);
+                            return resultT3;
                         }
 
                         if (leftT3Bevel)
@@ -4605,29 +4624,36 @@ namespace GEORGE.Client.Pages.Okna
                             var (pointOnOuter, _) = FindIntersectionByAngleWithSegments(
                                 innerSegment.Start, prevangleDegrees, outerContour, 1000.0);
 
-                            var outerArc = BuildSegmentWithArc(pointOnOuter, outerSegment.End, outerContour);
+                            // Analogicznie dla T3 po lewej stronie: zachowaj
+                            // wszystkie fragmenty górnego łuku zamiast
+                            // zastępować je cięciwą.
+                            var outerArcs = BuildSegmentsBetweenPoints(
+                                pointOnOuter, outerSegment.End, outerContour);
                             var rightSide = BuildSegmentWithArc(outerSegment.End, innerSegment.End, outerContour);
-                            var innerArc = BuildSegmentWithArc(innerSegment.End, innerSegment.Start, innerContour);
+                            var innerArcs = BuildSegmentsBetweenPoints(
+                                innerSegment.End, innerSegment.Start, innerContour);
                             var leftSide = BuildSegmentWithArc(innerSegment.Start, pointOnOuter, outerContour);
 
-                            return new List<ContourSegment>
-                    {
-                        outerArc, rightSide, innerArc, leftSide
-                    };
+                            var resultT3 = new List<ContourSegment>();
+                            resultT3.AddRange(outerArcs);
+                            resultT3.Add(rightSide);
+                            resultT3.AddRange(innerArcs);
+                            resultT3.Add(leftSide);
+                            return resultT3;
                         }
                         else if (!rightT1Bevel)
                         {
                             result = new List<ContourSegment>
                     {
                         new ContourSegment(outerSegment.Start, outerSegment.End,
-                            outerSegment.Center, outerSegment.Radius, false)
+                            outerSegment.Center, outerSegment.Radius, outerSegment.CounterClockwise)
                     };
 
                             result.Add(new ContourSegment(outerSegment.End, innerSegment.End));
                         }
 
                         result.Add(new ContourSegment(innerSegment.End, innerSegment.Start,
-                            innerSegment.Center, innerSegment.Radius, true));
+                            innerSegment.Center, innerSegment.Radius, !innerSegment.CounterClockwise));
 
                         if (leftT1Bevel)
                         {
@@ -6003,6 +6029,15 @@ namespace GEORGE.Client.Pages.Okna
             if (segments == null || segments.Count == 0)
                 return new List<ContourSegment>();
 
+            _logger.LogDebug($"🔍 CalculateOffsetPolygonKonturSkrzydloAll INPUT " +
+                 $"(profile L:{profileLeft}, R:{profileRight}, T:{profileTop}, B:{profileBottom}):");
+            foreach (var s in segments)
+            {
+                if (s.Type == SegmentType.Arc && s.Center.HasValue)
+                    _logger.LogDebug($"   ARC ({s.Start.X:F2},{s.Start.Y:F2})→({s.End.X:F2},{s.End.Y:F2}) " +
+                                     $"Center({s.Center.Value.X:F2},{s.Center.Value.Y:F2}) R={s.Radius:F2} CCW={s.CounterClockwise}");
+            }
+
             const double EPS = 1e-6;
             const double TOLERANCJA = 0.01;
 
@@ -6266,6 +6301,14 @@ namespace GEORGE.Client.Pages.Okna
                         }
                     }
                 }
+            }
+
+            _logger.LogDebug($"🔍 CalculateOffsetPolygonKonturSkrzydloAll OUTPUT:");
+            foreach (var s in result)
+            {
+                if (s.Type == SegmentType.Arc && s.Center.HasValue)
+                    _logger.LogDebug($"   ARC ({s.Start.X:F2},{s.Start.Y:F2})→({s.End.X:F2},{s.End.Y:F2}) " +
+                                     $"Center({s.Center.Value.X:F2},{s.Center.Value.Y:F2}) R={s.Radius:F2} CCW={s.CounterClockwise}");
             }
 
             // ─────────────── domknięcie pętli ───────────────

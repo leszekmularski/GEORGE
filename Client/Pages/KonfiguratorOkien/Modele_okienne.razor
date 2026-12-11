@@ -5499,9 +5499,9 @@
                 await SkalujWszystkoWMiejscu(nowaSzer, nowaWys);
                 await Task.Yield();
                 // 2. Przytnij do nowego bboxa
-                OgraniczLinieDoGabarytuOkna(nowaSzer, nowaWys);
-                OgraniczRegionyDoGabarytuOkna(_regionsDualRama, nowaSzer, nowaWys);
-                await Task.Yield();
+                //OgraniczLinieDoGabarytuOkna(nowaSzer, nowaWys);
+                //OgraniczRegionyDoGabarytuOkna(_regionsDualRama, nowaSzer, nowaWys);
+                //await Task.Yield();
                 OgraniczRegionyDoGabarytuOkna(_regionsSkrzydlo, nowaSzer, nowaWys);
                 await Task.Yield();
 
@@ -5573,9 +5573,11 @@
             }
 
             await ZmienWymiaryOkna(
-                strukturaZmieniona: !zmianaWymiarow,
-                wymusWysrodkowanie: false,
-                generujPonownieLinie: false, zmianaReczna: false);
+            strukturaZmieniona: !zmianaWymiarow,
+            wymusWysrodkowanie: false,
+            generujPonownieLinie: false,
+            zmianaReczna: false,
+            geometriaJuzPrzeskalowana: zmianaWymiarow);
         }
         catch (Exception ex)
         {
@@ -5705,21 +5707,62 @@
         }
     }
 
-    private static ContourSegment SkalujSegment(ContourSegment seg, double scaleX, double scaleY)
+
+    private static ContourSegment SkalujSegment(
+        ContourSegment seg,
+        double scaleX,
+        double scaleY)
     {
-        if (seg == null) return seg;
-        var ns = new XPoint(seg.Start.X * scaleX, seg.Start.Y * scaleY);
-        var ne = new XPoint(seg.End.X * scaleX, seg.End.Y * scaleY);
+        if (seg == null)
+            return seg;
+
+        var ns = new XPoint(
+            seg.Start.X * scaleX,
+            seg.Start.Y * scaleY);
+
+        var ne = new XPoint(
+            seg.End.X * scaleX,
+            seg.End.Y * scaleY);
 
         if (seg.Type == SegmentType.Arc && seg.Center.HasValue)
         {
-            return new ContourSegment(ns, ne,
-                new XPoint(seg.Center.Value.X * scaleX, seg.Center.Value.Y * scaleY),
-                seg.Radius * Math.Sqrt(scaleX * scaleY),
-                seg.CounterClockwise)
-            { Informacja = seg.Informacja };
+            var nc = new XPoint(
+                seg.Center.Value.X * scaleX,
+                seg.Center.Value.Y * scaleY);
+
+            double tolerance = 1e-8;
+
+            bool skalowanieJednakowe =
+                Math.Abs(scaleX - scaleY) < tolerance;
+
+            if (skalowanieJednakowe)
+            {
+                return new ContourSegment(
+                    ns,
+                    ne,
+                    nc,
+                    seg.Radius * Math.Abs(scaleX),
+                    seg.CounterClockwise)
+                {
+                    Informacja = seg.Informacja
+                };
+            }
+
+            // Niejednakowe skalowanie okręgu tworzy elipsę.
+            // Nie można zachować dokładnej geometrii,
+            // używając reprezentacji zwykłego łuku kołowego.
+            throw new InvalidOperationException(
+                $"Nie można dokładnie przeskalować łuku kołowego " +
+                $"przy niejednakowym skalowaniu osi. " +
+                $"scaleX={scaleX:F6}, scaleY={scaleY:F6}, " +
+                $"Segment: ({seg.Start.X:F2},{seg.Start.Y:F2}) -> " +
+                $"({seg.End.X:F2},{seg.End.Y:F2}).");
         }
-        return new ContourSegment(ns, ne) { Informacja = seg.Informacja };
+
+        return new ContourSegment(ns, ne)
+        {
+            Informacja = seg.Informacja
+        };
     }
 
 
@@ -6301,7 +6344,8 @@
     bool strukturaZmieniona = true,
     bool wymusWysrodkowanie = true,
     bool generujPonownieLinie = true,
-    bool zmianaReczna = false)
+    bool zmianaReczna = false,
+    bool geometriaJuzPrzeskalowana = false)
     {
         if (_zmienWymiaryWToku)
         {
@@ -6341,19 +6385,28 @@
 
             await Task.Yield();
 
-            // ═══════════════════════════════════════════════════════════════
-            // 2. Przesuń do dodatniej ćwiartki
-            // ═══════════════════════════════════════════════════════════════
-            PrzesunKsztaltyDoDodatniejCwiartki(ShapeService.Shapes);
-            await Task.Yield();
+            // =============================================================
+            // 2. NORMALIZACJA GEOMETRII
+            // =============================================================
 
-            // ═══════════════════════════════════════════════════════════════
-            // 3. Synchronizuj regiony z shapes
-            // ═══════════════════════════════════════════════════════════════
-            SynchronizujRegionyZWspolrzednymiShapes();
+            if (!geometriaJuzPrzeskalowana)
+            {
+                PrzesunKsztaltyDoDodatniejCwiartki(ShapeService.Shapes);
+                await Task.Yield();
+
+                SynchronizujRegionyZWspolrzednymiShapes();
+                await Task.Yield();
+            }
+            else
+            {
+                _logger.LogDebug(
+                    "📐 Geometria została już wspólnie przeskalowana. " +
+                    "Pomijam ponowne przesuwanie i synchronizację.");
+            }
 
             ShapeService.Szerokosc = newWidth;
             ShapeService.Wysokosc = newHeight;
+
             await Task.Yield();
 
             var wszystkieRegiony = _regionsDualRama.Concat(_regionsSkrzydlo).ToList();
@@ -6460,8 +6513,15 @@
                 if (region.Wierzcholki != null && region.Wierzcholki.Any())
                 {
                     var nowe = region.Wierzcholki.Select(p => new XPoint(p.X, p.Y)).ToList();
-                    genState.Value.Wierzcholki = nowe;
-                    genState.Value.WierzcholkiWartosciNominalne = nowe;
+                    // genState.Value.Wierzcholki = nowe;
+                    // genState.Value.WierzcholkiWartosciNominalne = nowe;
+                    genState.Value.Wierzcholki = nowe
+                        .Select(p => new XPoint(p.X, p.Y))
+                        .ToList();
+
+                    genState.Value.WierzcholkiWartosciNominalne = nowe
+                        .Select(p => new XPoint(p.X, p.Y))
+                        .ToList();
                     genState.Value.StaryRegionOrigin = region.Wierzcholki.First();
                 }
 

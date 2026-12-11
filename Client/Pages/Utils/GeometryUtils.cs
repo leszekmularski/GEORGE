@@ -1674,10 +1674,10 @@ namespace GEORGE.Client.Pages.Utils
         }
 
         private static async Task<List<ShapeRegion>> PodzielRegionRekurencyjnie(
-         ShapeRegion region,
-         List<XLineShape> lines,
-         string idMaster,
-         bool rama)
+    ShapeRegion region,
+    List<XLineShape> lines,
+    string idMaster,
+    bool rama)
         {
             var wynik = new List<ShapeRegion> { region };
 
@@ -1689,41 +1689,44 @@ namespace GEORGE.Client.Pages.Utils
                 {
                     if (!CzyLiniaDzieliRegion(r, line))
                     {
-                        // Linia nie dotyczy tego regionu - zostaw bez zmian
                         next.Add(r);
                         continue;
                     }
 
-                    // 1️⃣ Podział wierzchołków
-                    var splitLinie = PodzielPolygonPoLinii(r.Wierzcholki, line);
-
-                    // 2️⃣ Podział konturu
+                    // ⭐ Podział konturu – to jest WAŻNIEJSZE (definiuje rzeczywisty kształt)
                     var splitFullKontur = await PodzielKonturPoLinii(r.Kontur, line);
 
-                    // ✅ Walidacja: liczba podziałów musi się zgadzać
-                    if (splitLinie.Count > 1 && splitFullKontur.Count == splitLinie.Count)
-                    {
-                        for (int i = 0; i < splitLinie.Count; i++)
-                        {
-                            var poly = splitLinie[i];
+                    // ⭐ Podział wierzchołków – tylko pomocniczo
+                    var splitLinie = PodzielPolygonPoLinii(r.Wierzcholki, line);
 
-                            // Dopasowanie konturu do poligonu
-                            var kontur = i < splitFullKontur.Count ? splitFullKontur[i] : splitFullKontur.Last();
+                    // ✅ Wystarczy, że kontur się podzielił
+                    if (splitFullKontur.Count > 1)
+                    {
+                        // ⭐ Liczba części = liczba części konturu (nie wielokąta!)
+                        for (int i = 0; i < splitFullKontur.Count; i++)
+                        {
+                            var kontur = splitFullKontur[i];
+
+                            if (kontur == null || kontur.Count == 0)
+                                continue;
+
+                            // ⭐ Wierzchołki budujemy Z KONTURU (początki segmentów)
+                            var poly = kontur.Select(s => s.Start).ToList();
 
                             var bokiPoly = Enumerable.Range(0, poly.Count)
-                              .Select(i => (
-                                  Start: poly[i],
-                                  End: poly[(i + 1) % poly.Count]
-                              ))
-                              .ToList();
+                                .Select(idx => (
+                                    Start: poly[idx],
+                                    End: poly[(idx + 1) % poly.Count]
+                                ))
+                                .ToList();
 
-                            var linieRegionu = r.LinieDzielace
+                            var linieRegionu = (r.LinieDzielace ?? new List<XLineShape>())
                                 .Where(l => bokiPoly.Any(b =>
                                     CzyToTenSamOdcinek(
-                                    new XPoint(l.X1, l.Y1),
-                                    new XPoint(l.X2, l.Y2),
-                                    b.Start,
-                                    b.End)))
+                                        new XPoint(l.X1, l.Y1),
+                                        new XPoint(l.X2, l.Y2),
+                                        b.Start,
+                                        b.End)))
                                 .ToList();
 
                             linieRegionu.Add(line);
@@ -1743,25 +1746,24 @@ namespace GEORGE.Client.Pages.Utils
                     }
                     else
                     {
-                        // Jeśli podział nie wystąpił, zostawiamy region bez zmian
+                        // Kontur nie został podzielony – zostaw bez zmian
                         next.Add(r);
                     }
                 }
 
-                // Aktualizujemy listę wyników po podziale przez tę linię
                 wynik = next;
             }
 
             await Task.CompletedTask;
-
             return wynik;
         }
 
+
         private static async Task<List<ShapeRegion>> PodzielRegionRekurencyjnieDeterministycznie(
-            ShapeRegion region,
-            List<XLineShape> lines,
-            string rootId,
-            bool rama)
+        ShapeRegion region,
+        List<XLineShape> lines,
+        string rootId,
+        bool rama)
         {
             // Początkowa lista wyników zawiera oryginalny region
             var wynik = new List<ShapeRegion> { region };
@@ -1773,13 +1775,15 @@ namespace GEORGE.Client.Pages.Utils
                 _logger.LogDebug($"🔍 Podział linią {line.ID?.Substring(0, 8)}: " +
                   $"({line.X1:F0},{line.Y1:F0})→({line.X2:F0},{line.Y2:F0}), " +
                   $"indexLinii={indexLinii}, regionów wejściowych={wynik.Count}");
+
                 var next = new List<ShapeRegion>();
 
                 foreach (var r in wynik)
                 {
                     _logger.LogDebug($"   region '{r.Id}' " +
-                     $"W={r.Wierzcholki?.Count ?? 0}, " +
-                     $"CzyLiniaDzieli={CzyLiniaDzieliRegion(r, line)}");
+                        $"W={r.Wierzcholki?.Count ?? 0}, " +
+                        $"CzyLiniaDzieli={CzyLiniaDzieliRegion(r, line)}");
+
                     // ⭐ Sprawdź, czy linia dzieli ten region
                     if (!CzyLiniaDzieliRegion(r, line))
                     {
@@ -1794,10 +1798,11 @@ namespace GEORGE.Client.Pages.Utils
                     if (r.TypKsztaltu == "linia" && r.Wierzcholki != null && r.Wierzcholki.Count == 2)
                     {
                         _logger.LogDebug($"🔍 Region LINIA {r.Id}: " +
-                      $"({r.Wierzcholki[0].X:F0},{r.Wierzcholki[0].Y:F0}) → " +
-                      $"({r.Wierzcholki[1].X:F0},{r.Wierzcholki[1].Y:F0})");
+                            $"({r.Wierzcholki[0].X:F0},{r.Wierzcholki[0].Y:F0}) → " +
+                            $"({r.Wierzcholki[1].X:F0},{r.Wierzcholki[1].Y:F0})");
+
                         _logger.LogDebug($"   Testuję z linią {line.ID.Substring(0, 8)}: " +
-                                          $"({line.X1:F0},{line.Y1:F0}) → ({line.X2:F0},{line.Y2:F0})");
+                            $"({line.X1:F0},{line.Y1:F0}) → ({line.X2:F0},{line.Y2:F0})");
 
                         var p1 = r.Wierzcholki[0];
                         var p2 = r.Wierzcholki[1];
@@ -1806,13 +1811,10 @@ namespace GEORGE.Client.Pages.Utils
                         if (ObliczPrzeciecieOdcinkow(p1, p2, line, out var pt) &&
                             CzyPunktWewnatrzOdcinka(pt, p1, p2))
                         {
-
                             _logger.LogDebug($"   Przecięcie w ({pt.X:F1},{pt.Y:F1})");
-                            _logger.LogDebug($"   Czy punkt wewnątrz odcinka: {CzyPunktWewnatrzOdcinka(pt, p1, p2)}");
-
                             _logger.LogDebug($"   ✂️ Podział LINII {r.Id}: " +
-                                              $"({p1.X:F0},{p1.Y:F0})→({p2.X:F0},{p2.Y:F0}) " +
-                                              $"w punkcie ({pt.X:F0},{pt.Y:F0})");
+                                $"({p1.X:F0},{p1.Y:F0})→({p2.X:F0},{p2.Y:F0}) " +
+                                $"w punkcie ({pt.X:F0},{pt.Y:F0})");
 
                             // Segment A: p1 → pt
                             var segA = new ShapeRegion
@@ -1858,18 +1860,18 @@ namespace GEORGE.Client.Pages.Utils
                         }
                         else
                         {
-                            // Linia nie przecina tego odcinka – zostaw bez zmian
                             _logger.LogDebug($"   ⏭️ Linia {line.ID?.Substring(0, 8)} nie przecina " +
-                                              $"odcinka {r.Id} w środku – zostawiam");
+                                $"odcinka {r.Id} w środku – zostawiam");
                             next.Add(r);
                             continue;
                         }
                     }
 
                     // ============================================================
-                    // STANDARDOWY PODZIAŁ – region ma zamknięty kontur (prostokąt, trapez itp.)
+                    // STANDARDOWY PODZIAŁ – region ma zamknięty kontur (prostokąt, trapez, łuk itp.)
                     // ============================================================
-                    var splitLinie = PodzielPolygonPoLinii(r.Wierzcholki, line);
+
+                    // ⭐ Podział konturu – to jest WAŻNIEJSZE (definiuje rzeczywisty kształt z łukami)
                     var splitFullKontur = await PodzielKonturPoLinii(r.Kontur, line);
 
                     // ⭐ Zabezpieczenie przed pustym konturem
@@ -1880,18 +1882,15 @@ namespace GEORGE.Client.Pages.Utils
                         continue;
                     }
 
-                    if (splitLinie.Count > 1 && splitFullKontur.Count > 0)
+                    // ⭐ Wystarczy, że KONTUR się podzielił – nie wymagamy równej liczby
+                    //    części z PodzielPolygonPoLinii (który gubi informację o łukach)
+                    if (splitFullKontur.Count > 1)
                     {
                         int indexChild = 0;
 
-                        for (int i = 0; i < splitLinie.Count; i++)
+                        for (int i = 0; i < splitFullKontur.Count; i++)
                         {
-                            var poly = splitLinie[i];
-
-                            // Dopasowanie konturu do poligonu
-                            var kontur = i < splitFullKontur.Count
-                                ? splitFullKontur[i]
-                                : splitFullKontur.Last();
+                            var kontur = splitFullKontur[i];
 
                             // ⭐ Zabezpieczenie: kontur musi mieć co najmniej 1 segment
                             if (kontur == null || kontur.Count == 0)
@@ -1900,8 +1899,19 @@ namespace GEORGE.Client.Pages.Utils
                                 continue;
                             }
 
+                            // ⭐ Wierzchołki budujemy Z KONTURU (początki segmentów)
+                            //    Dzięki temu zawierają punkty próbkowania łuku
+                            var poly = kontur.Select(s => s.Start).ToList();
+
+                            if (poly.Count < 2)
+                            {
+                                _logger.LogDebug($"   ⚠️ Region {r.Id} child {i}: za mało punktów ({poly.Count}) – pomijam");
+                                continue;
+                            }
+
                             string newId = $"{rootId}|L{indexLinii}|C{indexChild}";
 
+                            // ⭐ Dopasowanie linii dzielących na podstawie boków poly
                             var bokiPoly = Enumerable.Range(0, poly.Count)
                                 .Select(idx => (
                                     Start: poly[idx],
@@ -1920,10 +1930,11 @@ namespace GEORGE.Client.Pages.Utils
 
                             linieRegionu.Add(line);
 
-                            if (next.Where(a => a.Id == newId).Count() > 0)
+                            // ⭐ Unikaj duplikatów Id
+                            if (next.Any(a => a.Id == newId))
                             {
                                 newId = $"{rootId}|L{indexLinii}|C{next.Count()}";
-                                _logger.LogDebug($"   ⚠️ Region {r.Id} child {i}: nowy Id={newId} już istnieje – Zmieniam na {newId}");
+                                _logger.LogDebug($"   ⚠️ Region {r.Id} child {i}: nowy Id={newId} już istnieje – zmieniam na {newId}");
                             }
 
                             next.Add(new ShapeRegion
@@ -1943,7 +1954,8 @@ namespace GEORGE.Client.Pages.Utils
                     }
                     else
                     {
-                        // Jeśli podział nie wystąpił, pozostawiamy region bez zmian
+                        // Kontur nie został podzielony – pozostawiamy region bez zmian
+                        _logger.LogDebug($"   ⏭️ Region {r.Id}: kontur niepodzielony ({splitFullKontur.Count} część) – zostawiam");
                         next.Add(r);
                     }
                 }
@@ -1954,7 +1966,6 @@ namespace GEORGE.Client.Pages.Utils
             }
 
             await Task.CompletedTask;
-
             return wynik;
         }
 
@@ -2009,14 +2020,20 @@ namespace GEORGE.Client.Pages.Utils
             return true;
         }
 
+
         public static async Task<List<List<ContourSegment>>> PodzielKonturPoLinii(
-            List<ContourSegment> contour,
-            XLineShape line)
+        List<ContourSegment> contour,
+        XLineShape line)
         {
             const double EPS = 1e-6;
             var result = new List<List<ContourSegment>>();
 
-            // Krok 1: Znajdź wszystkie unikalne punkty przecięcia
+            if (contour == null || contour.Count == 0)
+                return result;
+
+            // ============================================================
+            // KROK 1: Znajdź wszystkie unikalne punkty przecięcia
+            // ============================================================
             var uniqueIntersectionPoints = new List<XPoint>();
             var segmentIntersectionMap = new Dictionary<int, List<int>>();
 
@@ -2025,45 +2042,62 @@ namespace GEORGE.Client.Pages.Utils
                 var segment = contour[i];
                 segmentIntersectionMap[i] = new List<int>();
 
+                List<XPoint> pts;
+
                 if (segment.Type == SegmentType.Line)
                 {
-                    var pts = IntersectLineLine(segment, line);
-                    foreach (var p in pts)
-                    {
-                        int idx = uniqueIntersectionPoints.FindIndex(x => Distance(x, p) < EPS);
-                        if (idx == -1)
-                        {
-                            idx = uniqueIntersectionPoints.Count;
-                            uniqueIntersectionPoints.Add(p);
-                        }
-                        segmentIntersectionMap[i].Add(idx);
-                    }
+                    pts = IntersectLineLine(segment, line);
                 }
                 else if (segment.Type == SegmentType.Arc)
                 {
-                    var pts = IntersectLineCircle(line, segment.Center.Value, segment.Radius)
+                    // ⭐ Zabezpieczenie: łuk musi mieć Center
+                    if (!segment.Center.HasValue)
+                    {
+                        _logger?.LogWarning(
+                            $"⚠️ Łuk bez Center w segmencie {i} – pomijam wykrywanie przecięcia");
+                        continue;
+                    }
+
+                    pts = IntersectLineCircle(line, segment.Center.Value, segment.Radius)
                         .Where(p => IsPointOnArc(p, segment))
                         .ToList();
+                }
+                else
+                {
+                    continue;
+                }
 
-                    foreach (var p in pts)
+                foreach (var p in pts)
+                {
+                    int idx = uniqueIntersectionPoints.FindIndex(x => Distance(x, p) < EPS);
+                    if (idx == -1)
                     {
-                        int idx = uniqueIntersectionPoints.FindIndex(x => Distance(x, p) < EPS);
-                        if (idx == -1)
-                        {
-                            idx = uniqueIntersectionPoints.Count;
-                            uniqueIntersectionPoints.Add(p);
-                        }
-                        segmentIntersectionMap[i].Add(idx);
+                        idx = uniqueIntersectionPoints.Count;
+                        uniqueIntersectionPoints.Add(p);
                     }
+
+                    if (!segmentIntersectionMap[i].Contains(idx))
+                        segmentIntersectionMap[i].Add(idx);
                 }
             }
 
-            // _logger.LogDebug($"PodzielKonturPoLinii Znaleziono {uniqueIntersectionPoints.Count} unikalnych punktów przecięcia");
+            _logger?.LogDebug(
+                $"🔍 PodzielKonturPoLinii: {uniqueIntersectionPoints.Count} unikalnych punktów przecięcia");
 
+            foreach (var p in uniqueIntersectionPoints)
+                _logger?.LogDebug($"   P({p.X:F2},{p.Y:F2})");
+
+            // ⭐ Potrzebujemy co najmniej 2 punktów, żeby podzielić kontur na dwie części
             if (uniqueIntersectionPoints.Count < 2)
+            {
+                _logger?.LogDebug(
+                    "   ⚠️ Mniej niż 2 punkty przecięcia – zwracam kontur bez podziału");
                 return new List<List<ContourSegment>> { new List<ContourSegment>(contour) };
+            }
 
-            // Weź dwa punkty przecięcia (pierwszy i ostatni na linii)
+            // ============================================================
+            // KROK 2: Wybierz dwa skrajne punkty na linii podziału
+            // ============================================================
             var orderedPoints = uniqueIntersectionPoints
                 .OrderBy(p => ProjectAlongLine(p, line))
                 .ToList();
@@ -2071,9 +2105,18 @@ namespace GEORGE.Client.Pages.Utils
             var p1 = orderedPoints.First();
             var p2 = orderedPoints.Last();
 
-            // _logger.LogDebug($"PodzielKonturPoLinii P1: ({p1.X:F2},{p1.Y:F2}), P2: ({p2.X:F2},{p2.Y:F2})");
+            if (Distance(p1, p2) < EPS)
+            {
+                _logger?.LogDebug("   ⚠️ Punkty przecięcia pokrywają się – brak podziału");
+                return new List<List<ContourSegment>> { new List<ContourSegment>(contour) };
+            }
 
-            // Krok 2: Przypisz każdy segment do lewej lub prawej strony
+            _logger?.LogDebug(
+                $"🔍 PodzielKonturPoLinii: P1({p1.X:F2},{p1.Y:F2}) → P2({p2.X:F2},{p2.Y:F2})");
+
+            // ============================================================
+            // KROK 3: Przypisz każdy segment (lub jego fragment) do strony
+            // ============================================================
             var leftSegments = new List<ContourSegment>();
             var rightSegments = new List<ContourSegment>();
 
@@ -2082,93 +2125,316 @@ namespace GEORGE.Client.Pages.Utils
                 var segment = contour[i];
                 var intersectionIndices = segmentIntersectionMap[i];
 
+                // ---------- Segment bez przecięcia ----------
                 if (intersectionIndices.Count == 0)
                 {
-                    // Segment bez przecięcia - sprawdź jego środek
-                    var midPoint = new XPoint(
-                        (segment.Start.X + segment.End.X) / 2,
-                        (segment.Start.Y + segment.End.Y) / 2);
+                    // ⭐ Dla łuku punkt reprezentatywny NA ŁUKU, nie na cięciwie
+                    var testPoint = GetRepresentativePoint(segment);
 
-                    bool isLeft = IsPointOnLeftSide(line, midPoint);
+                    bool isLeft = IsPointOnLeftSide(line, testPoint);
 
                     if (isLeft)
                         leftSegments.Add(segment);
                     else
                         rightSegments.Add(segment);
+
+                    continue;
+                }
+
+                // ---------- Segment z przecięciem – dzielimy ----------
+                var splitPoints = intersectionIndices
+                    .Select(idx => uniqueIntersectionPoints[idx])
+                    .ToList();
+
+                // ⭐ Sortowanie punktów podziału:
+                //    - dla łuku: po kącie wzdłuż łuku (od Start w kierunku CCW/CW)
+                //    - dla linii: po odległości od Start
+                if (segment.Type == SegmentType.Arc && segment.Center.HasValue)
+                {
+                    splitPoints = splitPoints
+                        .OrderBy(p => AngleOnArc(p, segment))
+                        .ToList();
                 }
                 else
                 {
-                    // Segment z przecięciem - podziel go
-                    var splitPoints = intersectionIndices
-                        .Select(idx => uniqueIntersectionPoints[idx])
+                    splitPoints = splitPoints
                         .OrderBy(p => Distance(segment.Start, p))
                         .ToList();
+                }
 
-                    var allPoints = new List<XPoint> { segment.Start };
-                    allPoints.AddRange(splitPoints);
-                    allPoints.Add(segment.End);
+                // Zbuduj listę punktów: Start → punkty podziału → End
+                var allPoints = new List<XPoint> { segment.Start };
+                allPoints.AddRange(splitPoints);
+                allPoints.Add(segment.End);
 
-                    for (int j = 0; j < allPoints.Count - 1; j++)
+                for (int j = 0; j < allPoints.Count - 1; j++)
+                {
+                    if (Distance(allPoints[j], allPoints[j + 1]) < EPS)
+                        continue;
+
+                    // ⭐ Utwórz fragment – dla łuku użyj CreateArc
+                    //    (z fallbackiem do linii, gdy punkty nie leżą na okręgu)
+                    ContourSegment newSeg;
+                    if (segment.Type == SegmentType.Arc && segment.Center.HasValue)
                     {
-                        if (Distance(allPoints[j], allPoints[j + 1]) < EPS)
-                            continue;
+                        _logger?.LogDebug(
+                            $"   ✂️ Dzielenie łuku: orig.Center({segment.Center.Value.X:F2},{segment.Center.Value.Y:F2}) " +
+                            $"R={segment.Radius:F2} CCW={segment.CounterClockwise}");
 
-                        ContourSegment newSeg;
-                        if (segment.Type == SegmentType.Arc)
-                            newSeg = CreateArc(allPoints[j], allPoints[j + 1], segment);
+                        newSeg = CreateArc(allPoints[j], allPoints[j + 1], segment);
 
+                        if (newSeg.Type == SegmentType.Arc && newSeg.Center.HasValue)
+                        {
+                            _logger?.LogDebug(
+                                $"      → fragment: ({allPoints[j].X:F2},{allPoints[j].Y:F2})→" +
+                                $"({allPoints[j + 1].X:F2},{allPoints[j + 1].Y:F2}) " +
+                                $"Center({newSeg.Center.Value.X:F2},{newSeg.Center.Value.Y:F2}) " +
+                                $"R={newSeg.Radius:F2} CCW={newSeg.CounterClockwise}");
+                        }
                         else
-                            newSeg = new ContourSegment(allPoints[j], allPoints[j + 1])
-                            {
-                                Informacja = segment.Informacja
-                            };
-
-                        // Określ przynależność na podstawie punktu środkowego
-                        var midPoint = new XPoint(
-                            (allPoints[j].X + allPoints[j + 1].X) / 2,
-                            (allPoints[j].Y + allPoints[j + 1].Y) / 2);
-
-                        bool isLeft = IsPointOnLeftSide(line, midPoint);
-
-                        if (isLeft)
-                            leftSegments.Add(newSeg);
-                        else
-                            rightSegments.Add(newSeg);
+                        {
+                            _logger?.LogDebug(
+                                $"      → fallback do LINII (punkty nie leżą na okręgu)");
+                        }
                     }
+                    else
+                    {
+                        newSeg = new ContourSegment(allPoints[j], allPoints[j + 1])
+                        {
+                            Type = SegmentType.Line,
+                            Informacja = segment.Informacja
+                        };
+                    }
+
+                    // ⭐ Punkt reprezentatywny do określenia strony:
+                    //    - dla łuku: punkt NA łuku (środek kątowy)
+                    //    - dla linii: środek odcinka
+                    var testPoint = newSeg.Type == SegmentType.Arc && newSeg.Center.HasValue
+                        ? GetArcMidPoint(newSeg)
+                        : new XPoint(
+                            (allPoints[j].X + allPoints[j + 1].X) / 2.0,
+                            (allPoints[j].Y + allPoints[j + 1].Y) / 2.0);
+
+                    bool isLeft = IsPointOnLeftSide(line, testPoint);
+
+                    if (isLeft)
+                        leftSegments.Add(newSeg);
+                    else
+                        rightSegments.Add(newSeg);
                 }
             }
 
-            // _logger.LogDebug($"PodzielKonturPoLinii Lewa strona: {leftSegments.Count} segmentów");
-            // _logger.LogDebug($"PodzielKonturPoLinii Prawa strona: {rightSegments.Count} segmentów");
+            _logger?.LogDebug(
+                $"🔍 PodzielKonturPoLinii: lewa={leftSegments.Count}, prawa={rightSegments.Count}");
 
-            // Krok 3: Dodaj linię podziału
+            // ============================================================
+            // KROK 4: Dodaj linię podziału do obu konturów
+            // ============================================================
             if (leftSegments.Count > 0 && rightSegments.Count > 0)
             {
                 leftSegments.Add(new ContourSegment(p2, p1)
                 {
+                    Type = SegmentType.Line,
                     Informacja = "linia podziału"
                 });
 
                 rightSegments.Add(new ContourSegment(p1, p2)
                 {
+                    Type = SegmentType.Line,
                     Informacja = "linia podziału"
                 });
             }
+            else
+            {
+                // Nie udało się podzielić – zwróć oryginał
+                _logger?.LogDebug(
+                    "   ⚠️ Jedna strona pusta – zwracam kontur bez podziału");
+                return new List<List<ContourSegment>> { new List<ContourSegment>(contour) };
+            }
 
-            // NIE SCALAJ ŁUKÓW - zostaw oryginalny podział
-            // leftSegments = MergeAdjacentArcsSimple(leftSegments);  // ZAKOMENTUJ
-            // rightSegments = MergeAdjacentArcsSimple(rightSegments); // ZAKOMENTUJ
-
-            // Krok 4: Uporządkuj kontury
+            // ============================================================
+            // KROK 5: Uporządkuj kontury
+            // ============================================================
             if (leftSegments.Count > 0)
-                result.Add(OrderSegmentsForClosedContour(leftSegments));
+            {
+                var ordered = OrderSegmentsForClosedContour(leftSegments);
+                if (ordered != null && ordered.Count > 0)
+                    result.Add(ordered);
+                else
+                    _logger?.LogDebug("   ⚠️ OrderSegments zwrócił pustą lewą stronę – pomijam");
+            }
 
             if (rightSegments.Count > 0)
-                result.Add(OrderSegmentsForClosedContour(rightSegments));
+            {
+                var ordered = OrderSegmentsForClosedContour(rightSegments);
+                if (ordered != null && ordered.Count > 0)
+                    result.Add(ordered);
+                else
+                    _logger?.LogDebug("   ⚠️ OrderSegments zwrócił pustą prawą stronę – pomijam");
+            }
+
+            // ⭐ Zabezpieczenie: jeśli nie udało się zbudować żadnego konturu – zwróć oryginał
+            if (result.Count == 0)
+            {
+                _logger?.LogDebug("   ⚠️ Nie udało się zbudować żadnego konturu – zwracam oryginał");
+                return new List<List<ContourSegment>> { new List<ContourSegment>(contour) };
+            }
 
             await Task.CompletedTask;
-
             return result;
+        }
+
+        // ============================================================
+        // FUNKCJE POMOCNICZE
+        // ============================================================
+
+        /// <summary>
+        /// Tworzy fragment łuku ZACHOWUJĄC oryginalne Center i Radius.
+        /// Kierunek CCW jest wyznaczany od nowa na podstawie kątów.
+        /// </summary>
+        private static ContourSegment CreateArcFragment(
+            XPoint start,
+            XPoint end,
+            ContourSegment original)
+        {
+            if (!original.Center.HasValue)
+                throw new InvalidOperationException(
+                    "CreateArcFragment wymaga oryginalnego Center");
+
+            var center = original.Center.Value;
+            double radius = original.Radius;
+
+            // ⭐ Kierunek CCW wyznaczamy z kątów – fragment może mieć
+            //    inny kierunek niż oryginał, jeśli przechodzi przez punkt 0°
+            bool ccw = DetermineArcDirection(start, end, center, original.CounterClockwise);
+
+            return new ContourSegment(start, end, center, radius, ccw)
+            {
+                Type = SegmentType.Arc,
+                IsArcFragment = true,
+                Informacja = original.Informacja
+            };
+        }
+
+        /// <summary>
+        /// Wyznacza kierunek CCW dla fragmentu łuku.
+        /// Bierze pod uwagę oryginalny kierunek i sprawdza, czy fragment
+        /// nie przechodzi przez punkt "zawijania" kąta (0°).
+        /// </summary>
+        private static bool DetermineArcDirection(
+            XPoint start,
+            XPoint end,
+            XPoint center,
+            bool originalCCW)
+        {
+            // Kąty w zakresie (-π, π]
+            double a1 = Math.Atan2(start.Y - center.Y, start.X - center.X);
+            double a2 = Math.Atan2(end.Y - center.Y, end.X - center.X);
+
+            // Różnica kątów w kierunku CCW
+            double diffCCW = a2 - a1;
+            if (diffCCW <= 0) diffCCW += 2 * Math.PI;
+
+            // Różnica kątów w kierunku CW
+            double diffCW = a1 - a2;
+            if (diffCW <= 0) diffCW += 2 * Math.PI;
+
+            // Wybierz krótszy łuk zgodnie z oryginalnym kierunkiem.
+            // Dla fragmentów łuku zawsze wybieramy ten, który jest "zgodny"
+            // z oryginalnym kierunkiem – czyli mniejszy sweep w danym kierunku.
+            if (originalCCW)
+            {
+                // Oryginał CCW – preferuj CCW, chyba że CW jest wyraźnie krótszy
+                return diffCCW <= diffCW;
+            }
+            else
+            {
+                // Oryginał CW – preferuj CW, chyba że CCW jest wyraźnie krótszy
+                return diffCCW < diffCW;
+            }
+        }
+
+        /// <summary>
+        /// Zwraca punkt reprezentatywny segmentu do testu strony.
+        /// Dla łuku – punkt NA łuku (środek kątowy).
+        /// Dla linii – środek odcinka.
+        /// </summary>
+        private static XPoint GetRepresentativePoint(ContourSegment segment)
+        {
+            if (segment.Type == SegmentType.Arc && segment.Center.HasValue)
+                return GetArcMidPoint(segment);
+
+            return new XPoint(
+                (segment.Start.X + segment.End.X) / 2.0,
+                (segment.Start.Y + segment.End.Y) / 2.0);
+        }
+
+        /// <summary>
+        /// Zwraca punkt środkowy łuku (na łuku, nie na cięciwie).
+        /// </summary>
+        private static XPoint GetArcMidPoint(ContourSegment arc)
+        {
+            if (!arc.Center.HasValue)
+            {
+                // Fallback – środek cięciwy
+                return new XPoint(
+                    (arc.Start.X + arc.End.X) / 2.0,
+                    (arc.Start.Y + arc.End.Y) / 2.0);
+            }
+
+            var c = arc.Center.Value;
+            double r = arc.Radius;
+
+            double a1 = Math.Atan2(arc.Start.Y - c.Y, arc.Start.X - c.X);
+            double a2 = Math.Atan2(arc.End.Y - c.Y, arc.End.X - c.X);
+
+            double sweep;
+            if (arc.CounterClockwise)
+            {
+                sweep = a2 - a1;
+                if (sweep <= 0) sweep += 2 * Math.PI;
+            }
+            else
+            {
+                sweep = a1 - a2;
+                if (sweep <= 0) sweep += 2 * Math.PI;
+                sweep = -sweep;
+            }
+
+            double aMid = a1 + sweep / 2.0;
+
+            return new XPoint(
+                c.X + r * Math.Cos(aMid),
+                c.Y + r * Math.Sin(aMid));
+        }
+
+        /// <summary>
+        /// Zwraca kąt punktu na łuku, liczony od Start w kierunku
+        /// zgodnym z CCW/CW łuku. Używane do sortowania punktów podziału.
+        /// </summary>
+        private static double AngleOnArc(XPoint p, ContourSegment arc)
+        {
+            if (!arc.Center.HasValue)
+                return Distance(arc.Start, p);
+
+            var c = arc.Center.Value;
+
+            double aStart = Math.Atan2(arc.Start.Y - c.Y, arc.Start.X - c.X);
+            double aP = Math.Atan2(p.Y - c.Y, p.X - c.X);
+
+            double delta;
+            if (arc.CounterClockwise)
+            {
+                delta = aP - aStart;
+                if (delta < 0) delta += 2 * Math.PI;
+            }
+            else
+            {
+                delta = aStart - aP;
+                if (delta < 0) delta += 2 * Math.PI;
+            }
+
+            return delta;
         }
 
         private static bool CzyToTenSamOdcinek(
@@ -2382,14 +2648,9 @@ namespace GEORGE.Client.Pages.Utils
                 segments = reordered;
             }
 
-            // 5. Ustaw wszystkie łuki na CCW
-            for (int i = 0; i < segments.Count; i++)
-            {
-                if (segments[i].Type == SegmentType.Arc)
-                {
-                    segments[i].CounterClockwise = true;
-                }
-            }
+            // 5. Nie zmieniaj kierunku łuków. Kierunek jest częścią geometrii
+            //    segmentu: jego odwrócenie zamienia właściwy fragment okręgu na
+            //    drugi (zwykle większy) łuk.
 
             // 6. Synchronizacja – napraw połączenia między segmentami.
             //    Wykonujemy TYLKO dla konturów o ≥ 3 segmentach,
@@ -2580,29 +2841,17 @@ namespace GEORGE.Client.Pages.Utils
 
             var center = original.Center.Value;
 
-            // Sprawdź, czy punkty leżą na okręgu (z tolerancją)
-            double distStart = Distance(start, center);
-            double distEnd = Distance(end, center);
-
-            const double radiusTolerance = 2.0;
-            if (Math.Abs(distStart - original.Radius) > radiusTolerance ||
-                Math.Abs(distEnd - original.Radius) > radiusTolerance)
-            {
-                return new ContourSegment(start, end)
-                {
-                    Informacja = original.Informacja
-                };
-            }
-
             // Jeżeli to dokładnie oryginalny segment, zwróć go
             if (Distance(start, original.Start) < 1e-3 && Distance(end, original.End) < 1e-3)
                 return original;
 
-            // ZAWSZE zachowuj oryginalny kierunek łuku
-            // Nie próbuj zgadywać kierunku - użyj oryginalnego
+            // Punkty podziału łuku pochodzą z przecięcia prostej z jego okręgiem.
+            // Nawet gdy starszy kontur ma niedokładne końce, nie wolno zamieniać
+            // wyciętego fragmentu na cięciwę – nóż ma zachować geometrię łuku.
             return new ContourSegment(start, end, center, original.Radius, original.CounterClockwise)
             {
-                Informacja = original.Informacja
+                Informacja = original.Informacja,
+                IsArcFragment = true
             };
         }
 
