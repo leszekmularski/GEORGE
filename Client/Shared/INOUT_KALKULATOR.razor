@@ -1,79 +1,81 @@
 ﻿@using System.Globalization
 @* Modal kalkulatora *@
-<Drawer Style=@($"position:absolute; padding-top:{_paddingTop}px; padding-left:50px")
-        Visible="_calculatorVisible"
-        Placement="DrawerPlacement.Center"
-        Title="@Naglowek"
-        OnClose="CloseDrawer"
-        Height="390">
+@if (_calculatorVisible)
+{
+    <Drawer Style=@($"position:absolute; padding-top:{_paddingTop}px; padding-left:50px")
+    Visible="_calculatorVisible"
+    Placement="DrawerPlacement.Center"
+    Title="@Naglowek"
+    OnClose="CloseDrawer"
+    Height="390">
 
-    <div style="padding: 10px;">
-        @* Wyświetlacz *@
-        <div style="background-color: #f0f0f0; padding: 10px; margin-bottom: 10px;
+        <div style="padding: 10px;">
+            @* Wyświetlacz *@
+            <div style="background-color: #f0f0f0; padding: 10px; margin-bottom: 10px;
                                     text-align: right; font-size: 20px; font-weight: bold;
                                     border: 1px solid #d9d9d9; border-radius: 4px; min-height: 40px;">
-            @(_calculatorExpression.Length > 0 ? _calculatorExpression : "0")
+                @(_calculatorExpression.Length > 0 ? _calculatorExpression : "0")
+            </div>
+
+            @* Przyciski kalkulatora *@
+            <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;">
+                @* Rząd 1 *@
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("7"))" Block>7</AntDesign.Button>
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("8"))" Block>8</AntDesign.Button>
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("9"))" Block>9</AntDesign.Button>
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("/"))"
+                Type="@ButtonType.Primary" Block>÷</AntDesign.Button>
+
+                @* Rząd 2 *@
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("4"))" Block>4</AntDesign.Button>
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("5"))" Block>5</AntDesign.Button>
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("6"))" Block>6</AntDesign.Button>
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("*"))"
+                Type="@ButtonType.Primary" Block>×</AntDesign.Button>
+
+                @* Rząd 3 *@
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("1"))" Block>1</AntDesign.Button>
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("2"))" Block>2</AntDesign.Button>
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("3"))" Block>3</AntDesign.Button>
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("-"))"
+                Type="@ButtonType.Primary" Block>−</AntDesign.Button>
+
+                @* Rząd 4 *@
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("0"))" Block>0</AntDesign.Button>
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("."))" Block>.</AntDesign.Button>
+                <AntDesign.Button OnClick="@CalculateResult"
+                Type="@ButtonType.Primary"
+                Style="background-color: #52c41a; border-color: #52c41a;"
+                Block>=</AntDesign.Button>
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("+"))"
+                Type="@ButtonType.Primary" Block>+</AntDesign.Button>
+
+                @* Dodatkowe przyciski *@
+                <AntDesign.Button OnClick="@ClearCalculator"
+                Type="@ButtonType.Primary"
+                Block>C</AntDesign.Button>
+                <AntDesign.Button OnClick="@BackspaceCalculator" Block>⌫</AntDesign.Button>
+                <AntDesign.Button OnClick="@(() => AppendToCalculator("("))" Block>(</AntDesign.Button>
+                <AntDesign.Button OnClick="@(() => AppendToCalculator(")"))" Block>)</AntDesign.Button>
+            </div>
+
+            @* Przyciski akcji *@
+            <div style="display: flex; gap: 5px; margin-top: 10px;">
+                <AntDesign.Button OnClick="@UseCurrentValue"
+                Type="@ButtonType.Default"
+                Block>
+                    Użyj bieżącej wartości
+                </AntDesign.Button>
+                <AntDesign.Button OnClick="@ClearCalculator"
+                Type="@ButtonType.Default"
+                Block>
+                    Wyczyść
+                </AntDesign.Button>
+            </div>
         </div>
 
-        @* Przyciski kalkulatora *@
-        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;">
-            @* Rząd 1 *@
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("7"))" Block>7</AntDesign.Button>
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("8"))" Block>8</AntDesign.Button>
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("9"))" Block>9</AntDesign.Button>
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("/"))"
-                              Type="@ButtonType.Primary" Block>÷</AntDesign.Button>
-
-            @* Rząd 2 *@
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("4"))" Block>4</AntDesign.Button>
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("5"))" Block>5</AntDesign.Button>
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("6"))" Block>6</AntDesign.Button>
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("*"))"
-                              Type="@ButtonType.Primary" Block>×</AntDesign.Button>
-
-            @* Rząd 3 *@
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("1"))" Block>1</AntDesign.Button>
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("2"))" Block>2</AntDesign.Button>
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("3"))" Block>3</AntDesign.Button>
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("-"))"
-                              Type="@ButtonType.Primary" Block>−</AntDesign.Button>
-
-            @* Rząd 4 *@
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("0"))" Block>0</AntDesign.Button>
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("."))" Block>.</AntDesign.Button>
-            <AntDesign.Button OnClick="@CalculateResult"
-                              Type="@ButtonType.Primary"
-                              Style="background-color: #52c41a; border-color: #52c41a;"
-                              Block>=</AntDesign.Button>
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("+"))"
-                              Type="@ButtonType.Primary" Block>+</AntDesign.Button>
-
-            @* Dodatkowe przyciski *@
-            <AntDesign.Button OnClick="@ClearCalculator"
-                              Type="@ButtonType.Primary"
-                              Block>C</AntDesign.Button>
-            <AntDesign.Button OnClick="@BackspaceCalculator" Block>⌫</AntDesign.Button>
-            <AntDesign.Button OnClick="@(() => AppendToCalculator("("))" Block>(</AntDesign.Button>
-            <AntDesign.Button OnClick="@(() => AppendToCalculator(")"))" Block>)</AntDesign.Button>
-        </div>
-
-        @* Przyciski akcji *@
-        <div style="display: flex; gap: 5px; margin-top: 10px;">
-            <AntDesign.Button OnClick="@UseCurrentValue"
-                              Type="@ButtonType.Default"
-                              Block>
-                Użyj bieżącej wartości
-            </AntDesign.Button>
-            <AntDesign.Button OnClick="@ClearCalculator"
-                              Type="@ButtonType.Default"
-                              Block>
-                Wyczyść
-            </AntDesign.Button>
-        </div>
-    </div>
-
-</Drawer>
-
+    </Drawer>
+}
 @* Przycisk do otwierania kalkulatora *@
 <AntDesign.Button OnClick="@OpenCalculator"
                   Icon="@("calculator")"
@@ -88,6 +90,11 @@
     [Parameter]
     public EventCallback<float> WynikFloatChanged { get; set; }
 
+    [Parameter]
+    public decimal? WynikDecimal { get; set; }
+
+    [Parameter]
+    public EventCallback<decimal?> WynikDecimalChanged { get; set; }
 
     [Parameter]
     public double Wynik { get; set; }
@@ -124,10 +131,13 @@
     private async Task OpenCalculator()
     {
         Console.WriteLine($"Otwieranie kalkulatora z wartością: {Wynik}");
-        // Inicjalizuj kalkulator z bieżącą wartością
-        if (Wynik != 0)
+        if (WynikDecimal.HasValue)
         {
-            _calculatorExpression = Wynik.ToString();
+            _calculatorExpression = WynikDecimal.Value.ToString(CultureInfo.InvariantCulture);
+        }
+        else if (Wynik != 0)
+        {
+            _calculatorExpression = Wynik.ToString(CultureInfo.InvariantCulture);
         }
         else
         {
@@ -135,7 +145,6 @@
         }
 
         _calculatorVisible = true;
-
         await InvokeAsync(StateHasChanged);
     }
 
@@ -176,16 +185,18 @@
         }
     }
 
-    private void UseCurrentValue()
+    private async Task UseCurrentValue()
     {
-        UpdateWynik();
+        await UpdateWynik();
         _calculatorVisible = false;
+        await InvokeAsync(StateHasChanged);
     }
 
     private async Task HandleCalculatorOk()
     {
-        UpdateWynik();
+        await UpdateWynik();
         _calculatorVisible = false;
+        await InvokeAsync(StateHasChanged);
     }
 
     private void HandleCalculatorCancel()
@@ -206,6 +217,10 @@
 
             await WynikChanged.InvokeAsync(result);
             await WynikFloatChanged.InvokeAsync((float)result);
+
+            // ⭐ Konwersja na decimal?
+            WynikDecimal = (decimal?)result;
+            await WynikDecimalChanged.InvokeAsync(WynikDecimal);
         }
     }
 }

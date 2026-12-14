@@ -82,8 +82,8 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
             };
         }
 
-    private static List<(XPoint Start, XPoint End)> GetCircleEdges(
-    XCircleShape circle, int segments)
+        private static List<(XPoint Start, XPoint End)> GetCircleEdges(
+        XCircleShape circle, int segments)
         {
             var edges = new List<(XPoint, XPoint)>();
             double cx = circle.X;
@@ -1873,6 +1873,315 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
 
             _logger.LogDebug($"✅ SkalujShapesZeStarymiWymiarami: " +
                               $"linii={zmienioneLinie}, innych={zmienioneInne}");
+        }
+
+        /// <summary>
+        /// Wydłuża lub przycina linie podziału tak, aby ich punkty końcowe były ZAWSZE styczne
+        /// do najbliższej przeszkody (innej linii lub krawędzi regionu).
+        ///
+        /// W przeciwieństwie do ExtendOrShortenLinesWithTangencyAsync:
+        ///   • Działa na REGIONACH (grupach zamkniętych kształtów), nie na całym obrysie.
+        ///   • Obsługuje linie SKOŚNE (parametryzacja t).
+        ///   • Obsługuje T-junction (koniec linii na innej linii).
+        ///   • Przycina ORAZ wydłuża – w zależności od aktualnej pozycji końca.
+        ///
+        /// Algorytm dla każdej linii L:
+        ///   1. Znajdź region, w którym L leży (lub który L przecina).
+        ///   2. Zbierz wszystkie "przeszkody" dla L:
+        ///      - inne linie (pionowe, poziome, skośne),
+        ///      - krawędzie regionu (polygon lub okrąg).
+        ///   3. Dla każdego końca L (start i end) znajdź najbliższy punkt
+        ///      przecięcia z przeszkodą w kierunku "na zewnątrz" linii.
+        ///   4. Ustaw koniec L na tym punkcie.
+        ///
+        /// Dzięki temu:
+        ///   • Linia za krótka → wydłuży się do najbliższej przeszkody.
+        ///   • Linia za długa → przytnie się do najbliższej przeszkody.
+        ///   • Linia na T-junction → koniec pozostanie styczny do linii, na której leży.
+        /// </summary>
+        public static async Task ExtendOrShortenLinesWithTangencyV2(
+            List<IShapeDC> shapes,
+            double tolerancja = 0.5,
+            bool przycinajDoRegionu = true,
+            bool przycinajDoLinii = true)
+        {
+            var closedShapes = shapes.Where(s => s is not XLineShape).ToList();
+            var lines = shapes.OfType<XLineShape>().ToList();
+
+            if (closedShapes.Count == 0 || lines.Count == 0)
+                return;
+
+            // ─────────────────────────────────────────────────────────────
+            // 1. Zbuduj listę regionów (każdy zamknięty kształt = region)
+            //    Dla uproszczenia: każdy kształt to osobny region.
+            //    Jeśli chcesz łączyć kształty w większe regiony – rozszerz tutaj.
+            // ─────────────────────────────────────────────────────────────
+            var regiony = closedShapes
+                .Select(s => new Region
+                {
+                    Shape = s,
+                    BBox = s.GetBoundingBox(),
+                    Krawedzie = PobierzKrawedzieKsztaltu(s, s.GetBoundingBox())
+                })
+                .ToList();
+
+            // ─────────────────────────────────────────────────────────────
+            // 2. Dla każdej linii znajdź region, w którym leży
+            // ─────────────────────────────────────────────────────────────
+            foreach (var line in lines)
+            {
+                // Znajdź region, w którym linia leży (środek linii w regionie)
+                // lub który linia przecina.
+                double midX = (line.X1 + line.X2) / 2.0;
+                double midY = (line.Y1 + line.Y2) / 2.0;
+
+                var region = regiony.FirstOrDefault(r =>
+                    IsPointInsideRegion(midX, midY, r, tolerancja))
+                    ?? regiony.FirstOrDefault(r =>
+                        LineIntersectsRegion(line, r, tolerancja));
+
+                if (region == null)
+                {
+                    _logger.LogDebug($"⚠️ Linia {line.ID?.Substring(0, 8)}: brak regionu – pomijam");
+                    continue;
+                }
+
+                // ─────────────────────────────────────────────────────────
+                // 3. Zbierz przeszkody dla tej linii:
+                //    - inne linie (wszystkie, nie tylko prostopadłe)
+                //    - krawędzie regionu
+                // ─────────────────────────────────────────────────────────
+                var przeszkody = new List<Przeszkoda>();
+
+                if (przycinajDoLinii)
+                {
+                    foreach (var other in lines)
+                    {
+                        if (other == line) continue;
+
+                        // Dodaj linię jako przeszkodę (odcinek)
+                        przeszkody.Add(new Przeszkoda
+                        {
+                            Typ = PrzeszkodaTyp.Linia,
+                            X1 = other.X1,
+                            Y1 = other.Y1,
+                            X2 = other.X2,
+                            Y2 = other.Y2,
+                            Zrodlo = other
+                        });
+                    }
+                }
+
+                if (przycinajDoRegionu)
+                {
+                    foreach (var (start, end) in region.Krawedzie)
+                    {
+                        przeszkody.Add(new Przeszkoda
+                        {
+                            Typ = PrzeszkodaTyp.KrawedzRegionu,
+                            X1 = start.X,
+                            Y1 = start.Y,
+                            X2 = end.X,
+                            Y2 = end.Y,
+                            Zrodlo = region.Shape
+                        });
+                    }
+                }
+
+                // ─────────────────────────────────────────────────────────
+                // 4. Dla każdego końca linii znajdź najbliższy punkt styczny
+                //    w kierunku "na zewnątrz" linii.
+                // ─────────────────────────────────────────────────────────
+                double dx = line.X2 - line.X1;
+                double dy = line.Y2 - line.Y1;
+                double dlugosc = Math.Sqrt(dx * dx + dy * dy);
+                if (dlugosc < Tolerance)
+                {
+                    _logger.LogDebug($"⚠️ Linia {line.ID?.Substring(0, 8)}: zerowa długość – pomijam");
+                    continue;
+                }
+
+                // Wektor jednostkowy wzdłuż linii (od start do end)
+                double ux = dx / dlugosc;
+                double uy = dy / dlugosc;
+
+                // ── KONIEC START (X1, Y1) – szukaj w kierunku -u ──
+                var (newStartX, newStartY) = ZnajdzPunktStyczny(
+                    line.X1, line.Y1,
+                    -ux, -uy,          // kierunek "na zewnątrz" od startu
+                    przeszkody,
+                    line,
+                    tolerancja);
+
+                // ── KONIEC END (X2, Y2) – szukaj w kierunku +u ──
+                var (newEndX, newEndY) = ZnajdzPunktStyczny(
+                    line.X2, line.Y2,
+                    ux, uy,            // kierunek "na zewnątrz" od końca
+                    przeszkody,
+                    line,
+                    tolerancja);
+
+                // ─────────────────────────────────────────────────────────
+                // 5. Ustaw nowe końce linii
+                // ─────────────────────────────────────────────────────────
+                if (Math.Abs(newStartX - line.X1) > 0.01 || Math.Abs(newStartY - line.Y1) > 0.01 ||
+                    Math.Abs(newEndX - line.X2) > 0.01 || Math.Abs(newEndY - line.Y2) > 0.01)
+                {
+                    _logger.LogDebug($"📏 Linia {line.ID?.Substring(0, 8)}: " +
+                                      $"({line.X1:F1},{line.Y1:F1})→({line.X2:F1},{line.Y2:F1}) " +
+                                      $"⇒ ({newStartX:F1},{newStartY:F1})→({newEndX:F1},{newEndY:F1})");
+
+                    line.X1 = newStartX;
+                    line.Y1 = newStartY;
+                    line.X2 = newEndX;
+                    line.Y2 = newEndY;
+                }
+            }
+
+            await Task.CompletedTask;
+        }
+
+        // =====================================================================
+        // TYPY POMOCNICZE
+        // =====================================================================
+
+        private class Region
+        {
+            public IShapeDC Shape { get; set; }
+            public BoundingBox BBox { get; set; }
+            public List<(XPoint Start, XPoint End)> Krawedzie { get; set; }
+        }
+
+        private enum PrzeszkodaTyp
+        {
+            Linia,
+            KrawedzRegionu
+        }
+
+        private class Przeszkoda
+        {
+            public PrzeszkodaTyp Typ { get; set; }
+            public double X1 { get; set; }
+            public double Y1 { get; set; }
+            public double X2 { get; set; }
+            public double Y2 { get; set; }
+            public object Zrodlo { get; set; }
+        }
+
+        // =====================================================================
+        // ZNAJDOWANIE PUNKTU STYCZNEGO
+        // =====================================================================
+
+        /// <summary>
+        /// Znajduje najbliższy punkt styczny dla końca linii w kierunku (dirX, dirY).
+        ///
+        /// Algorytm:
+        ///   1. Dla każdej przeszkody (odcinek) znajdź przecięcie z promieniem
+        ///      wychodzącym z (startX, startY) w kierunku (dirX, dirY).
+        ///   2. Odrzuć przecięcia "za" punktem startowym (t < 0) – to nas nie interesuje.
+        ///   3. Spośród pozostałych wybierz najbliższe (najmniejsze t).
+        ///   4. Jeśli brak przecięć – zwróć punkt startowy (bez zmian).
+        ///
+        /// Uwaga: dla T-junction (koniec linii leży na innej linii) promień
+        ///        trafi w tę linię przy t ≈ 0 – zwrócimy ten sam punkt, co jest
+        ///        poprawne (koniec pozostaje styczny).
+        /// </summary>
+        private static (double X, double Y) ZnajdzPunktStyczny(
+            double startX, double startY,
+            double dirX, double dirY,
+            List<Przeszkoda> przeszkody,
+            XLineShape liniaZrodlowa,
+            double tolerancja)
+        {
+            double najlepszeT = double.PositiveInfinity;
+            double najlepszeX = startX;
+            double najlepszeY = startY;
+
+            // Promień: P(t) = (startX + t*dirX, startY + t*dirY), t >= 0
+            // Odcinek: Q(s) = (X1 + s*(X2-X1), Y1 + s*(Y2-Y1)), s ∈ [0, 1]
+
+            foreach (var p in przeszkody)
+            {
+                // Pomiń przeszkody, które są tą samą linią (jeśli Zrodlo == liniaZrodlowa)
+                if (p.Zrodlo == liniaZrodlowa)
+                    continue;
+
+                double ex = p.X2 - p.X1;
+                double ey = p.Y2 - p.Y1;
+
+                // Rozwiąż: start + t*dir = Q1 + s*e
+                // [dirX  -ex] [t]   [Q1.X - startX]
+                // [dirY  -ey] [s] = [Q1.Y - startY]
+                double det = dirX * (-ey) - (-ex) * dirY;
+                // det = -dirX*ey + ex*dirY = ex*dirY - dirX*ey
+
+                if (Math.Abs(det) < 1e-9)
+                    continue; // równoległe
+
+                double rhsX = p.X1 - startX;
+                double rhsY = p.Y1 - startY;
+
+                double t = (rhsX * (-ey) - (-ex) * rhsY) / det;
+                double s = (dirX * rhsY - dirY * rhsX) / det;
+
+                // Tylko przecięcia "przed" punktem startowym (t >= 0)
+                // oraz w obrębie odcinka (s ∈ [0, 1] z tolerancją)
+                if (t < -tolerancja) continue;
+                if (s < -tolerancja || s > 1 + tolerancja) continue;
+
+                // T-junction: jeśli t ≈ 0, to koniec już leży na tej linii – OK
+                // (nie zmieniamy, ale nie blokujemy innych przecięć)
+                if (t < 0) t = 0;
+
+                if (t < najlepszeT)
+                {
+                    najlepszeT = t;
+                    najlepszeX = startX + t * dirX;
+                    najlepszeY = startY + t * dirY;
+                }
+            }
+
+            return (najlepszeX, najlepszeY);
+        }
+
+        // =====================================================================
+        // POMOCNICZE: CZY PUNKT W REGIONIE / CZY LINIA PRZECINA REGION
+        // =====================================================================
+
+        private static bool IsPointInsideRegion(double x, double y, Region region, double tolerancja)
+        {
+            // Najpierw szybki test bbox
+            if (x < region.BBox.Left - tolerancja || x > region.BBox.Right + tolerancja ||
+                y < region.BBox.Top - tolerancja || y > region.BBox.Bottom + tolerancja)
+                return false;
+
+            // Test promienia na krawędziach regionu
+            var vertices = region.Krawedzie
+                .SelectMany(e => new[] { e.Start, e.End })
+                .Distinct()
+                .ToList();
+
+            return IsPointInsidePolygon(x, y, vertices);
+        }
+
+        private static bool LineIntersectsRegion(XLineShape line, Region region, double tolerancja)
+        {
+            // Szybki test bbox
+            if (!LineIntersectsBoundingBox(line, region.BBox))
+                return false;
+
+            // Test przecięć z krawędziami regionu
+            foreach (var (start, end) in region.Krawedzie)
+            {
+                if (FindIntersection(start.X, start.Y, end.X, end.Y,
+                                     line.X1, line.Y1, line.X2, line.Y2,
+                                     out _, out _))
+                    return true;
+            }
+
+            // Sprawdź, czy któryś koniec linii leży w regionie
+            return IsPointInsideRegion(line.X1, line.Y1, region, tolerancja)
+                || IsPointInsideRegion(line.X2, line.Y2, region, tolerancja);
         }
 
     }

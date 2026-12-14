@@ -139,6 +139,7 @@ else
                 <div style="display: flex;">
                     <AntDesign.FormItem Label="Cena Netto">
                         <AntDesign.InputNumber @bind-Value="elementyZamowienia.ElemetZamDoZlecen.CenaNetto" />
+                        <INOUT_KALKULATOR @bind-WynikDecimal="elementyZamowienia.ElemetZamDoZlecen.CenaNetto" _paddingTop="0" />
                     </AntDesign.FormItem>
                     <AntDesign.FormItem Label="Waluta" Style="padding-left:15px">
                         <AntDesign.Input @bind-Value="elementyZamowienia.ElemetZamDoZlecen.Waluta" />

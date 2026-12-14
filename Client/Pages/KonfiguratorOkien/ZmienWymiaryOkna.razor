@@ -22,7 +22,6 @@ else
             @* ═══════════════════════════════════════════════════════════ *@
             <AntDesign.TabPane Key="1" Tab="Wymiary">
                 @{
-                    // ⭐ Pokazujemy TYLKO właściwości z gabarytOkna = true
                     var wymiaryProps = Model.EditableProperties
                     .Select((p, i) => (Index: i, Prop: p))
                     .Where(x => x.Prop.gabarytOkna && !x.Prop.systemowa)
@@ -52,8 +51,8 @@ else
                                                                 bool czyPromien = lbl.Trim().StartsWith("promień okna");
                                                                 bool czyKwadrat = lbl.Trim().StartsWith("wymiar okna kwadratowego");
 
-                                                                double staraSzer = Model.Szerokosc;   // ← 1250
-                                                                double staraWys = Model.Wysokosc;    // ← 1000
+                                                                double staraSzer = Model.Szerokosc;
+                                                                double staraWys = Model.Wysokosc;
 
                                                                 jestZmianaGabarytow = Model.UpdateEditableProperty(index, value);
 
@@ -65,33 +64,29 @@ else
                                                                     bool rozstawPoziome = czyWysokosc || czyPromien || czyKwadrat;
                                                                     bool rozciagnij = czySzerokosc || czyWysokosc || czyPromien || czyKwadrat;
 
-                                                                    double nowaSzer = Model.Szerokosc;   // ← 2500
-                                                                    double nowaWys = Model.Wysokosc;    // ← 1000
+                                                                    double nowaSzer = Model.Szerokosc;
+                                                                    double nowaWys = Model.Wysokosc;
 
-                                                                    // ⭐ Skaluj shapes ze starych wymiarów
                                                                     if (1 > 3)
                                                                         LineUtils.SkalujShapesDoWymiarowRozciagajacZeStarymiWymiarami(
                                                                         ShapeService.Shapes, staraSzer, staraWys, nowaSzer, nowaWys);
 
-                                                             
                                                                     if (1 > 3)
-                                                                    await PodzielLinieSymetrycznieAsync(
-                                                                        ustawTylkoLinie: true,
-                                                                        pionowe: rozstawPionowe,
-                                                                        poziome: rozstawPoziome,
-                                                                        rozciagnijLinie: rozciagnij);
+                                                                        await PodzielLinieSymetrycznieAsync(
+                                                            ustawTylkoLinie: true,
+                                                            pionowe: rozstawPionowe,
+                                                            poziome: rozstawPoziome,
+                                                            rozciagnijLinie: rozciagnij);
                                                                 }
 
                                                                 StateHasChanged();
                                                             })"
-                                           Style="flex: 1;" />
+                                                            Style="flex: 1;" />
 
-                                                        <AntDesign.Button Type="@ButtonType.Default"
-                                                                            Icon="calculator"
-                                                                            OnClick="@(() => ShowCalculator(index))"
-                                                                            Size="small"
-                                                                            Style="height: 32px;" />
-                                                                                            </div>
+                                                            @* ⭐ Zamiast przycisku "calculator" — INOUT_KALKULATOR *@
+                                                            <INOUT_KALKULATOR @bind-Wynik="Model.EditableProperties[index].Value"
+                                                                                _paddingTop="0" />
+                                                                                                                            </div>
                                 }
                             else
                             {
@@ -113,10 +108,6 @@ else
             @* ═══════════════════════════════════════════════════════════ *@
             <AntDesign.TabPane Key="2" Tab="Linie">
                 @{
-                    // ============================================================
-                    // ZBIERZ WSZYSTKIE WŁAŚCIWOŚCI LINII
-                    // ============================================================
-
                     var wszystkieLinie = Model.EditableProperties
                     .Select((p, i) => (Index: i, Prop: p))
                     .Where(x => !x.Prop.gabarytOkna &&
@@ -124,27 +115,22 @@ else
                     x.Prop.NazwaObiektu.ToLower().Contains("linia"))
                     .ToList();
 
-                    // Grupuj właściwości po linii
                     var grupyLinii = wszystkieLinie
                     .GroupBy(x => x.Prop.SplitGroupId ?? x.Prop.ShapeId)
                     .ToList();
 
-                    // Linie pionowe
                     var liniePionowe = grupyLinii
                     .Where(g => g.Any(x => x.Prop.IsPionowa))
                     .ToList();
 
-                    // Linie poziome
                     var liniePoziome = grupyLinii
                     .Where(g => g.Any(x => x.Prop.IsPozioma))
                     .ToList();
 
-                    // Linie skośne
                     var linieSkosne = grupyLinii
                     .Where(g => g.Any(x => x.Prop.IsSkosna))
                     .ToList();
 
-                    // Diagnostyka
                     var wszystkieLinieBezFlag = wszystkieLinie
                     .Where(x => !x.Prop.IsPionowa
                     && !x.Prop.IsPozioma
@@ -154,9 +140,6 @@ else
                     .ToList();
                 }
 
-                @* ================================================================
-                   DIAGNOSTYKA
-                   ================================================================ *@
                 <div style="background: #fffbe6; padding: 8px 12px; margin-bottom: 12px; border: 1px solid #ffe58f; border-radius: 6px; font-size: 12px;">
                     🔍 <b>Linie:</b>
                     wszystkich=@grupyLinii.Count,
@@ -187,9 +170,9 @@ else
                                               Icon="pic-center"
                                               Size="small"
                                               OnClick="@(() => PodzielLinieSymetrycznieAsync(
-                                                false,
-                                                pionowe: true,
-                                                poziome: false))">
+                                            false,
+                                            pionowe: true,
+                                            poziome: false))">
                     Rozstaw pionowe
                 </AntDesign.Button>
             </div>
@@ -213,9 +196,6 @@ else
 
                                 <div style="border: 1px solid #91d5ff; border-radius: 6px; margin-bottom: 8px; background: white; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,0.04);">
 
-                                    @* ------------------------------------------------
-                                       NAGŁÓWEK
-                                       ------------------------------------------------ *@
                                     <div style="background: #e6f7ff; padding: 6px 10px; display: flex; justify-content: space-between; align-items: center;">
                                         <b style="color: #1890ff; font-size: 13px;">
                                             📏 Linia pionowa #@licznikPion
@@ -229,9 +209,6 @@ else
                         </span>
                     </div>
 
-                                    @* ------------------------------------------------
-                                       PUNKTY + AKCJE
-                                       ------------------------------------------------ *@
                                     <div style="display: flex; align-items: center; gap: 8px; padding: 8px 10px; flex-wrap: wrap;">
 
                         @foreach (var (index, prop) in edytowalne)
@@ -243,25 +220,20 @@ else
 
                                                 <AntDesign.InputNumber Value="@Model.GetPropertyValue(index)"
                                                                        ValueChanged="@(async (double value) =>
-                                                  await HandleLiniaPionowaChange(index, value))"
+                                                                                                                                                                                                                         await HandleLiniaPionowaChange(index, value))"
                                                    Style="flex: 1; min-width: 90px; height: 32px;" />
-                        </div>
+
+                                                @* ⭐ Zamiast przycisku "calculator" — INOUT_KALKULATOR *@
+                                                <INOUT_KALKULATOR @bind-Wynik="Model.EditableProperties[index].Value"
+                                                                  _paddingTop="0" />
+                                            </div>
                                                 }
 
-                                        @* ------------------------------------------------
-                                           PRZYCISKI AKCJI
-                                           ------------------------------------------------ *@
                                         @if (edytowalne.Any())
                                         {
                                             var pierwszyIndex = edytowalne.First().Index;
 
                                             <div style="display: flex; align-items: center; gap: 5px; margin-left: auto; flex-shrink: 0;">
-                                                <AntDesign.Button Type="@ButtonType.Default"
-                                                                  Icon="calculator"
-                                                                  OnClick="@(() => ShowCalculator(pierwszyIndex))"
-                                                                  Size="small"
-                                                                  Style="height: 32px;" />
-
                                                 <span title="Usuń całą tę linię z modelu">
                                                     <AntDesign.Button Type="@ButtonType.Primary"
                                                                       Icon="delete"
@@ -273,9 +245,6 @@ else
                                         }
                                     </div>
 
-                                    @* ------------------------------------------------
-                                       WŁAŚCIWOŚCI TYLKO DO ODCZYTU
-                                       ------------------------------------------------ *@
                                     @if (tylkoOdczyt.Any())
                                     {
                                         <div style="border-top: 1px solid #f0f0f0; background: #fafafa; padding: 5px 10px;">
@@ -300,9 +269,9 @@ else
                         </div>
                     }
 
-                    @* ================================================================
+                    @* ============================================================
                        LINIE POZIOME
-                       ================================================================ *@
+                       ============================================================ *@
                     @if (liniePoziome.Any())
                     {
                         <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 10px; margin-bottom: 8px;">
@@ -314,9 +283,9 @@ else
                                               Icon="pic-center"
                                               Size="small"
                                               OnClick="@(() => PodzielLinieSymetrycznieAsync(
-                                                false,
-                                                pionowe: false,
-                                                poziome: true))">
+                                            false,
+                                            pionowe: false,
+                                            poziome: true))">
                     Rozstaw poziome
                 </AntDesign.Button>
             </div>
@@ -340,7 +309,6 @@ else
 
                                 <div style="border: 1px solid #b7eb8f; border-radius: 6px; margin-bottom: 8px; background: white; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,0.04);">
 
-                                    @* NAGŁÓWEK *@
                                     <div style="background: #f6ffed; padding: 6px 10px; display: flex; justify-content: space-between; align-items: center;">
                                         <b style="color: #52c41a; font-size: 13px;">
                                             📐 Linia pozioma #@licznikPoz
@@ -354,7 +322,6 @@ else
                         </span>
                     </div>
 
-                                    @* PUNKTY + AKCJE *@
                                     <div style="display: flex; align-items: center; gap: 8px; padding: 8px 10px; flex-wrap: wrap;">
 
                         @foreach (var (index, prop) in edytowalne)
@@ -366,23 +333,20 @@ else
 
                                                 <AntDesign.InputNumber Value="@Model.GetPropertyValue(index)"
                                                                        ValueChanged="@(async (double value) =>
-                                                     await HandleLiniaPoziomaChange(index, value))"
+                                                                                                                                                                                                                         await HandleLiniaPoziomaChange(index, value))"
                                                    Style="flex: 1; min-width: 90px; height: 32px;" />
-                        </div>
+
+                                                @* ⭐ Zamiast przycisku "calculator" — INOUT_KALKULATOR *@
+                                                <INOUT_KALKULATOR @bind-Wynik="Model.EditableProperties[index].Value"
+                                                                  _paddingTop="0" />
+                                            </div>
                                                 }
 
-                                        @* AKCJE *@
                                         @if (edytowalne.Any())
                                         {
                                             var pierwszyIndex = edytowalne.First().Index;
 
                                             <div style="display: flex; align-items: center; gap: 5px; margin-left: auto; flex-shrink: 0;">
-                                                <AntDesign.Button Type="@ButtonType.Default"
-                                                                  Icon="calculator"
-                                                                  OnClick="@(() => ShowCalculator(pierwszyIndex))"
-                                                                  Size="small"
-                                                                  Style="height: 32px;" />
-
                                                 <span title="Usuń całą tę linię z modelu">
                                                     <AntDesign.Button Type="@ButtonType.Primary"
                                                                       Icon="delete"
@@ -394,7 +358,6 @@ else
                                         }
                                     </div>
 
-                                    @* WŁAŚCIWOŚCI TYLKO DO ODCZYTU *@
                                     @if (tylkoOdczyt.Any())
                                     {
                                         <div style="border-top: 1px solid #f0f0f0; background: #fafafa; padding: 5px 10px;">
@@ -419,9 +382,9 @@ else
                         </div>
                     }
 
-                    @* ================================================================
+                    @* ============================================================
                        LINIE SKOŚNE
-                       ================================================================ *@
+                       ============================================================ *@
                     @if (linieSkosne.Any())
                     {
                         <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 10px; margin-bottom: 8px;">
@@ -449,7 +412,6 @@ else
 
                                 <div style="border: 1px solid #ffd591; border-radius: 6px; margin-bottom: 8px; background: white; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,0.04);">
 
-                                    @* NAGŁÓWEK *@
                                     <div style="background: #fff7e6; padding: 6px 10px; display: flex; justify-content: space-between; align-items: center;">
                                         <b style="color: #fa8c16; font-size: 13px;">
                                             📐 Linia skośna #@licznikSko
@@ -463,7 +425,6 @@ else
                         </span>
                     </div>
 
-                                    @* PUNKTY + AKCJE *@
                                     <div style="display: flex; align-items: center; gap: 8px; padding: 8px 10px; flex-wrap: wrap;">
 
                         @foreach (var (index, prop) in edytowalne)
@@ -475,24 +436,20 @@ else
 
                                                 <AntDesign.InputNumber Value="@Model.GetPropertyValue(index)"
                                                                        ValueChanged="@(async (double value) =>
-                                                        await HandleLiniaSkosnaChange(index, value))"
+                                                                                                                                                                                                                         await HandleLiniaSkosnaChange(index, value))"
                                                    Style="flex: 1; min-width: 90px; height: 32px;" />
-                        </div>
+
+                                                @* ⭐ Zamiast przycisku "calculator" — INOUT_KALKULATOR *@
+                                                <INOUT_KALKULATOR @bind-Wynik="Model.EditableProperties[index].Value"
+                                                                  _paddingTop="0" />
+                                            </div>
                                                 }
 
-                                        @* AKCJE *@
                                         @if (edytowalne.Any())
                                         {
                                             var pierwszyIndex = edytowalne.First().Index;
 
                                             <div style="display: flex; align-items: center; gap: 5px; margin-left: auto; flex-shrink: 0;">
-                                                <AntDesign.Button Type="@ButtonType.Default"
-                                                                  Icon="calculator"
-                                                                  OnClick="@(() => ShowCalculator(pierwszyIndex))"
-                                                                  Size="small"
-                                                                  Style="height: 32px;"
-                                                                  Title="Kalkulator" />
-
                                                 <span title="Usuń całą tę linię z modelu">
                                                     <AntDesign.Button Type="@ButtonType.Primary"
                                                                       Icon="delete"
@@ -504,7 +461,6 @@ else
                                         }
                                     </div>
 
-                                    @* WŁAŚCIWOŚCI TYLKO DO ODCZYTU *@
                                     @if (tylkoOdczyt.Any())
                                     {
                                         <div style="border-top: 1px solid #f0f0f0; background: #fafafa; padding: 5px 10px;">
@@ -534,12 +490,9 @@ else
             @* ═══════════════════════════════════════════════════════════ *@
             @* ZAKŁADKA 3: KOLORYSTYKA                                     *@
             @* ═══════════════════════════════════════════════════════════ *@
-
             <AntDesign.TabPane Key="3" Tab="Kolorystyka">
-
                 <div class="row g-3">
 
-                    @* KOLOR ZEWNĘTRZNY *@
                     <div class="col-md-6">
                         <label class="form-label">Kolor zewnętrzny</label>
 
@@ -559,8 +512,7 @@ else
                         </select>
 
                         @{
-                            var teksturaZewnetrzna =
-                            PobierzKolor(Model.KolorZewnetrzny);
+                            var teksturaZewnetrzna = PobierzKolor(Model.KolorZewnetrzny);
                         }
 
                         @if (teksturaZewnetrzna != null &&
@@ -569,11 +521,7 @@ else
                             <div class="mt-2">
                                 <img src="@PobierzUrlTekstury(teksturaZewnetrzna.TeksturaPath)"
                                      alt="@teksturaZewnetrzna.NazwaKoloru"
-                                     style="width:100px;
-                                        height:100px;
-                                        object-fit:cover;
-                                        border-radius:6px;
-                                        border:1px solid #ccc;" />
+                                     style="width:100px; height:100px; object-fit:cover; border-radius:6px; border:1px solid #ccc;" />
 
                                 <div class="small text-muted mt-1">
                                     @teksturaZewnetrzna.NazwaKoloru
@@ -582,7 +530,6 @@ else
                         }
                     </div>
 
-                    @* KOLOR WEWNĘTRZNY *@
                     <div class="col-md-6">
                         <label class="form-label">Kolor wewnętrzny</label>
 
@@ -602,8 +549,7 @@ else
                         </select>
 
                         @{
-                            var teksturaWewnetrzna =
-                            PobierzKolor(Model.KolorWewnetrzny);
+                            var teksturaWewnetrzna = PobierzKolor(Model.KolorWewnetrzny);
                         }
 
                         @if (teksturaWewnetrzna != null &&
@@ -612,11 +558,7 @@ else
                             <div class="mt-2">
                                 <img src="@PobierzUrlTekstury(teksturaWewnetrzna.TeksturaPath)"
                                      alt="@teksturaWewnetrzna.NazwaKoloru"
-                                     style="width:100px;
-                                        height:100px;
-                                        object-fit:cover;
-                                        border-radius:6px;
-                                        border:1px solid #ccc;" />
+                                     style="width:100px; height:100px; object-fit:cover; border-radius:6px; border:1px solid #ccc;" />
 
                                 <div class="small text-muted mt-1">
                                     @teksturaWewnetrzna.NazwaKoloru
@@ -625,7 +567,6 @@ else
                         }
                     </div>
 
-                    @* USZCZELKA *@
                     <div class="col-12">
                         <label class="form-label">
                             Kolor uszczelki szyby lub silikonu
@@ -636,9 +577,7 @@ else
                     </div>
 
                 </div>
-
             </AntDesign.TabPane>
-
 
             @* ═══════════════════════════════════════════════════════════ *@
             @* ZAKŁADKA 4: SZCZEGÓŁY TECHNICZNE                            *@
@@ -686,7 +625,7 @@ else
                     <AntDesign.InputNumber @bind-Value="Model.WspolczynnikPrzepuszczalnosciCieplaSzyby"
                                            Style="flex: 1;"
                                            OnChange="async (float value) => await ZapiszDoRodzica()" />
-                  </div>
+                </div>
 
                 <div style="display: flex; align-items: center; gap: 5px; margin-bottom: 10px;">
                     <label style="width: 150px;">Uw okna</label>
@@ -700,59 +639,8 @@ else
     </EditForm>
 
     @* ═══════════════════════════════════════════════════════════ *@
-    @* MODAL KALKULATORA — POZA EditForm i POZA Tabs               *@
+    @* ⭐ MODAL KALKULATORA — USUNIĘTY (zastąpiony INOUT_KALKULATOR) *@
     @* ═══════════════════════════════════════════════════════════ *@
-    @if (_calculatorVisible)
-    {
-        <AntDesign.Modal Title="Kalkulator"
-                         Visible="true"
-                         OnOk="@HandleCalculatorOk"
-                         OnCancel="@HandleCalculatorCancel"
-                         Width="350">
-            <div style="padding: 10px;">
-                <div style="background-color: #f0f0f0; padding: 10px; margin-bottom: 10px; text-align: right; font-size: 20px; font-weight: bold; border: 1px solid #d9d9d9; border-radius: 4px; min-height: 40px;">
-                    @(_calculatorExpression.Length > 0 ? _calculatorExpression : "0")
-                </div>
-
-                <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;">
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("7"))" Block>7</AntDesign.Button>
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("8"))" Block>8</AntDesign.Button>
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("9"))" Block>9</AntDesign.Button>
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("/"))" Type="@ButtonType.Primary" Block>÷</AntDesign.Button>
-
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("4"))" Block>4</AntDesign.Button>
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("5"))" Block>5</AntDesign.Button>
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("6"))" Block>6</AntDesign.Button>
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("*"))" Type="@ButtonType.Primary" Block>×</AntDesign.Button>
-
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("1"))" Block>1</AntDesign.Button>
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("2"))" Block>2</AntDesign.Button>
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("3"))" Block>3</AntDesign.Button>
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("-"))" Type="@ButtonType.Primary" Block>−</AntDesign.Button>
-
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("0"))" Block>0</AntDesign.Button>
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("."))" Block>.</AntDesign.Button>
-                    <AntDesign.Button OnClick="@CalculateResult" Type="@ButtonType.Primary"
-                                      Style="background-color: #52c41a; border-color: #52c41a;" Block>=</AntDesign.Button>
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("+"))" Type="@ButtonType.Primary" Block>+</AntDesign.Button>
-
-                    <AntDesign.Button OnClick="@ClearCalculator" Type="@ButtonType.Primary" Block>C</AntDesign.Button>
-                    <AntDesign.Button OnClick="@BackspaceCalculator" Block>⌫</AntDesign.Button>
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator("("))" Block>(</AntDesign.Button>
-                    <AntDesign.Button OnClick="@(() => AppendToCalculator(")"))" Block>)</AntDesign.Button>
-                </div>
-
-                <div style="display: flex; gap: 5px; margin-top: 10px;">
-                    <AntDesign.Button OnClick="@UseCurrentValue" Type="@ButtonType.Default" Block>
-                        Użyj bieżącej wartości
-                    </AntDesign.Button>
-                    <AntDesign.Button OnClick="@ClearCalculator" Type="@ButtonType.Default" Block>
-                        Wyczyść
-                    </AntDesign.Button>
-                </div>
-            </div>
-        </AntDesign.Modal>
-    }
 }
 
 @code {
@@ -767,14 +655,25 @@ else
 
     private bool jestZmianaGabarytow = false;
 
-    public async Task ZapiszDoRodzica()
+    // ⭐ Wewnętrzna kopia robocza – NIGDY nie mutujemy Model
+    private ConstWlasciwosciOkna? _modelRoboczy;
+
+    protected override void OnParametersSet()
     {
-        await OnSave.InvokeAsync(Model);
+        if (Model != null)
+        {
+            // ⭐ Kopia przy każdej zmianie Model z zewnątrz
+            _modelRoboczy = Model.DeepCopy();
+        }
     }
 
-    private bool _calculatorVisible = false;
-    private string _calculatorExpression = "";
-    private int _currentEditingIndex = -1;
+    public async Task ZapiszDoRodzica()
+    {
+        if (_modelRoboczy == null) return;
+
+        // ⭐ Przekaż kopię roboczą – rodzic decyduje, czy ją przyjąć
+        await OnSave.InvokeAsync(_modelRoboczy.DeepCopy());
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -862,25 +761,14 @@ else
 
         path = path.Replace("\\", "/").Trim();
 
-        // Jeżeli baza przechowuje już pełną ścieżkę URL.
         if (path.StartsWith("/", StringComparison.Ordinal))
             return path;
 
-        // Jeżeli baza przechowuje tylko nazwę pliku.
         return $"/tekstury/{Path.GetFileName(path)}";
-    }
-
-    private void ShowCalculator(int index)
-    {
-        _currentEditingIndex = index;
-        _calculatorExpression = Model?.GetPropertyValue(index).ToString() ?? "";
-        _calculatorVisible = true;
     }
 
     // ═══════════════════════════════════════════════════════════════
     //  HANDLER: zmiana właściwości linii PIONOWEJ
-    //  Reguła: zmiana X pionowej → tylko ta pionowa się rusza
-    //          zmiana Y1/Y2 pionowej → pionowa przyciąga się do najbliższej poziomej
     // ═══════════════════════════════════════════════════════════════
     private async Task HandleLiniaPionowaChange(int index, double value)
     {
@@ -897,15 +785,11 @@ else
         if (czyX && !string.IsNullOrEmpty(prop.SplitGroupId))
             RozdzielKonfliktGrupPionowych(prop.SplitGroupId!);
 
-        // ⭐ KLUCZOWE: zsynchronizuj linie (shapes) z modelem
         SynchronizujShapesZModelem();
 
-        // ⭐ KLUCZOWE: dopasuj linie do styczności z regionami / innymi liniami
         if (czyX || czyY)
             await LineUtils.ExtendOrShortenLinesWithTangencyAsync(ShapeService.Shapes, 0.5);
 
-        // ⭐ Zaktualizuj model z powrotem na podstawie shapes
-        //    (jeśli ExtendOrShorten zmieniło Y1/Y2 linii, to trzeba to odzwierciedlić w modelu)
         AktualizujModelZShapes();
 
         StateHasChanged();
@@ -913,7 +797,6 @@ else
 
     private void SynchronizujShapesZModelem()
     {
-        // Dla każdej właściwości — znajdź XLineShape po ShapeId i zaktualizuj punkty
         foreach (var prop in Model.EditableProperties.Where(p => p.ShapeId != null))
         {
             var line = ShapeService.Shapes.OfType<XLineShape>()
@@ -948,7 +831,7 @@ else
     private void RozdzielKonfliktGrupPionowych(string groupId)
     {
         Console.WriteLine($"⚠️ RozdzielKonfliktGrupPionowych: próba rozdzielenia grupy {groupId}");
-        // Znajdź wszystkie pionowe w tej grupie (właściwości)
+
         var pionoweWgrupie = Model!.EditableProperties
             .Select((p, i) => (Index: i, Prop: p))
             .Where(x => x.Prop.SplitGroupId == groupId && x.Prop.IsPionowa)
@@ -959,7 +842,6 @@ else
 
         Console.WriteLine($"⚠️ RozdzielKonfliktGrupPionowych: grupa {groupId} ma {pionoweWgrupie.Count} różnych pionowych");
 
-        // ⭐ 1. Zaktualizuj EditableProperties
         var mapaShapeIdNaNowyGroupId = new Dictionary<string, string>();
 
         foreach (var g in pionoweWgrupie)
@@ -975,7 +857,6 @@ else
             Console.WriteLine($"   → ShapeId {g.Key?.Substring(0, 8)} dostał nowy SplitGroupId={noweGroupId.Substring(0, 8)}");
         }
 
-        // ⭐ 2. Zaktualizuj ShapeService.Shapes — to jest KLUCZOWE!
         if (ShapeService?.Shapes != null)
         {
             foreach (var line in ShapeService.Shapes.OfType<XLineShape>())
@@ -991,8 +872,6 @@ else
 
     // ═══════════════════════════════════════════════════════════════
     //  HANDLER: zmiana właściwości linii POZIOMEJ
-    //  Reguła: zmiana Y poziomej → automatycznie dopasuj końce pionowych stycznych
-    //          zmiana X poziomej (jeśli w ogóle) → nic
     // ═══════════════════════════════════════════════════════════════
     private async Task HandleLiniaPoziomaChange(int index, double value)
     {
@@ -1008,7 +887,6 @@ else
         bool czyY = lbl.StartsWith("y1") || lbl.StartsWith("y2")
                  || lbl.Contains("w osi y1") || lbl.Contains("w osi y2");
 
-        // ⭐ KLUCZOWE: po zmianie X lub Y poziomej — propaguj styczność
         if (czyX || czyY)
             await PropagujStycznoscWszystkichLiniiAsync();
 
@@ -1027,19 +905,17 @@ else
 
         Console.WriteLine($"🟠 HandleLiniaSkosnaChange: index={index}, value={value}");
 
-        // Skośne — brak automatycznej propagacji (użytkownik edytuje ręcznie)
         StateHasChanged();
         await Task.CompletedTask;
     }
 
     // ═══════════════════════════════════════════════════════════════
-    //  PROPAGACJA STYCZNOŚCI — pionowe końce dopasuj do poziomych
+    //  PROPAGACJA STYCZNOŚCI
     // ═══════════════════════════════════════════════════════════════
     private async Task PropagujStycznoscPionowychDoPoziomychAsync()
     {
         if (Model == null) return;
 
-        // Zbierz Y wszystkich poziomych
         var pozycjePoziome = new List<double>();
 
         var liniePoziome = Model.EditableProperties
@@ -1052,7 +928,6 @@ else
 
         pozycjePoziome.AddRange(liniePoziome);
 
-        // Granice: 0, Y poziomych, Wysokosc
         var wszystkieGraniceY = new List<double> { 0 };
         wszystkieGraniceY.AddRange(pozycjePoziome);
         wszystkieGraniceY.Add(Model.Wysokosc);
@@ -1063,7 +938,6 @@ else
 
         Console.WriteLine($"📐 PropagujStycznosc: granice Y = [{string.Join(", ", wszystkieGraniceY.Select(g => g.ToString("F0")))}]");
 
-        // Znajdź wszystkie pionowe (grupy)
         var grupyPionowe = Model.EditableProperties
             .Select((p, i) => (Index: i, Prop: p))
             .Where(x => x.Prop.IsPionowa)
@@ -1074,7 +948,6 @@ else
         {
             string gid = grupa.Key ?? "";
 
-            // Pobierz aktualne Y1, Y2 pionowej
             var y1Prop = grupa.FirstOrDefault(x =>
                 x.Prop.Label?.ToLower().StartsWith("y1") == true ||
                 x.Prop.Label?.ToLower().Contains("w osi y1") == true);
@@ -1092,7 +965,6 @@ else
             double y1Akt = Model.GetPropertyValue(y1Prop.Index);
             double y2Akt = Model.GetPropertyValue(y2Prop.Index);
 
-            // Znajdź nowe granice
             double noweY1 = ZnajdzNajblizszaGranice(wszystkieGraniceY, y1Akt, "dolna");
             double noweY2 = ZnajdzNajblizszaGranice(wszystkieGraniceY, y2Akt, "gorna");
 
@@ -1111,14 +983,10 @@ else
         await Task.CompletedTask;
     }
 
-    // ═══════════════════════════════════════════════════════════════
-    //  PRZYCIĄGNIJ PIONOWĄ DO POZIOMEJ (ręczna zmiana Y pionowej)
-    // ═══════════════════════════════════════════════════════════════
     private async Task PrzyciagnijPionowaDoPoziomej(string? groupId)
     {
         if (Model == null || string.IsNullOrEmpty(groupId)) return;
 
-        // Zbierz Y wszystkich poziomych + granice okna
         var granice = new List<double> { 0 };
         granice.AddRange(
             Model.EditableProperties
@@ -1129,7 +997,6 @@ else
         granice.Add(Model.Wysokosc);
         granice = granice.Distinct().OrderBy(y => y).ToList();
 
-        // Znajdź Y1/Y2 tej pionowej
         var pionoweProps = Model.EditableProperties
             .Select((p, i) => (Index: i, Prop: p))
             .Where(x => (x.Prop.SplitGroupId ?? x.Prop.ShapeId) == groupId &&
@@ -1146,7 +1013,6 @@ else
         double y1v = Model.GetPropertyValue(y1.Index);
         double y2v = Model.GetPropertyValue(y2.Index);
 
-        // Przyciągnij
         double newY1 = ZnajdzNajblizszaGranice(granice, y1v, "dolna");
         double newY2 = ZnajdzNajblizszaGranice(granice, y2v, "gorna");
 
@@ -1160,9 +1026,6 @@ else
         await Task.CompletedTask;
     }
 
-    // ═══════════════════════════════════════════════════════════════
-    //  POMOCNICZA: najbliższa granica Y
-    // ═══════════════════════════════════════════════════════════════
     private double ZnajdzNajblizszaGranice(List<double> granice, double y, string preferencja)
     {
         if (granice == null || granice.Count == 0)
@@ -1181,19 +1044,8 @@ else
     }
 
     // ═══════════════════════════════════════════════════════════════
-    //  PODZIEL LINIE SYMETRYCZNIE — wersja poprawiona
+    //  PODZIEL LINIE SYMETRYCZNIE
     // ═══════════════════════════════════════════════════════════════
-
-    /// <summary>
-    /// Rozstawia linie symetrycznie.
-    ///
-    /// WAŻNE: grupowanie robimy po SplitGroupId ?? ShapeId, ale TYLKO w obrębie
-    /// tej samej orientacji (pionowe osobno, poziome osobno). Grupa która zawiera
-    /// i pionowe i poziome jest traktowana jako błąd i logowana.
-    ///
-    /// Po rozstawieniu linii wywołujemy propagację styczności (Y pionowych
-    /// dopasowuje się do najbliższej poziomej, z którą się styka).
-    /// </summary>
     private async Task PodzielLinieSymetrycznieAsync(
         bool ustawTylkoLinie = false,
         bool pionowe = true,
@@ -1203,10 +1055,6 @@ else
         if (Model?.EditableProperties == null || Model.EditableProperties.Count == 0)
             return;
 
-        // Rozstawianie ma zmieniać wyłącznie położenie na osi. Zapamiętujemy
-        // rzeczywiste zakresy pionowych odcinków po ID, ponieważ SplitGroupId
-        // może obejmować więcej niż jeden odcinek i późniejsza synchronizacja
-        // grupy potrafiła zastąpić ich Y1/Y2 zakresem całej ramy.
         var zakresyPionowePrzedRozstawieniem = !rozciagnijLinie
             ? ShapeService.Shapes.OfType<XLineShape>()
                 .Where(l => Math.Abs(l.X1 - l.X2) < 0.001)
@@ -1215,18 +1063,12 @@ else
 
         Console.WriteLine($"📐 PodzielLinie: START, Szerokosc={Model.Szerokosc}, Wysokosc={Model.Wysokosc}");
 
-        // ─────────────────────────────────────────────────────────────
-        // 1. Zbuduj grupy właściwości – każda grupa = jedna linia logiczna
-        // ─────────────────────────────────────────────────────────────
         var grupyWlasciwosci = Model.EditableProperties
             .Select((p, i) => (Index: i, Prop: p))
             .Where(x => x.Prop.ShapeId != null && !string.IsNullOrEmpty(x.Prop.NazwaObiektu))
             .GroupBy(x => x.Prop.SplitGroupId ?? x.Prop.ShapeId)
             .ToList();
 
-        // ─────────────────────────────────────────────────────────────
-        // 2. Rozdziel grupy po orientacji — NIE mieszamy pionowych z poziomymi
-        // ─────────────────────────────────────────────────────────────
         var grupyPionowe = new List<(List<int> IndexesX1, List<int> IndexesX2, string GroupId)>();
         var grupyPoziome = new List<(List<int> IndexesY1, List<int> IndexesY2, string GroupId)>();
 
@@ -1235,14 +1077,11 @@ else
             bool maPionowa = grupa.Any(g => g.Prop.IsPionowa);
             bool maPozioma = grupa.Any(g => g.Prop.IsPozioma);
 
-            // ⚠️ Grupa mieszana — to błąd, ale logujemy i próbujemy uratować
-            //    traktując ją jako DWIE osobne logiczne linie.
             if (maPionowa && maPozioma)
             {
                 Console.WriteLine($"⚠️ Grupa MIESZANA klucz='{grupa.Key}' — rozbijam na pionową i poziomą");
             }
 
-            // Zbierz X1/X2 z części pionowej
             var x1Props = grupa
                 .Where(g => g.Prop.IsPionowa &&
                     (g.Prop.Label?.ToLower().StartsWith("x1") == true ||
@@ -1255,7 +1094,6 @@ else
                      g.Prop.Label?.ToLower().Contains("w osi x2") == true))
                 .Select(g => g.Index).ToList();
 
-            // Zbierz Y1/Y2 z części poziomej
             var y1Props = grupa
                 .Where(g => g.Prop.IsPozioma &&
                     (g.Prop.Label?.ToLower().StartsWith("y1") == true ||
@@ -1268,51 +1106,27 @@ else
                      g.Prop.Label?.ToLower().Contains("w osi y2") == true))
                 .Select(g => g.Index).ToList();
 
-            // ⚠️ KLUCZ: dodajemy do listy TYLKO jeśli grupa ma odpowiednią orientację
-            //    i NIE jest grupą mieszaną (albo — jeśli mieszana — dodajemy do obu list)
             if (x1Props.Any() && (!maPozioma || maPionowa))
-            {
                 grupyPionowe.Add((x1Props, x2Props, grupa.Key!));
-            }
 
             if (y1Props.Any() && (!maPionowa || maPozioma))
-            {
                 grupyPoziome.Add((y1Props, y2Props, grupa.Key!));
-            }
         }
 
         Console.WriteLine($"📐 PodzielLinie: pionowe={grupyPionowe.Count}, poziome={grupyPoziome.Count}");
 
-        // ─────────────────────────────────────────────────────────────
-        // 3. Rozstaw PIONOWE symetrycznie (X równo rozłożone w szerokości)
-        //    ⭐ SORTUJ grupy po aktualnym X żeby nie zamieniać kolejności
-        // ─────────────────────────────────────────────────────────────
         if (pionowe && grupyPionowe.Count > 0 && Model.Szerokosc > 0)
         {
             double odstep = Model.Szerokosc / (grupyPionowe.Count + 1);
 
-            // ⭐ Sortuj grupy po aktualnym X (rosnąco — od lewej do prawej)
             var grupyPionowePosortowane = grupyPionowe
                 .OrderBy(g => Model.GetPropertyValue(g.IndexesX1[0]))
                 .ToList();
-
-            Console.WriteLine($"📐 PION — sortowanie grup po X (od lewej do prawej):");
-            for (int k = 0; k < grupyPionowePosortowane.Count; k++)
-            {
-                var g = grupyPionowePosortowane[k];
-                double aktX = Model.GetPropertyValue(g.IndexesX1[0]);
-                Console.WriteLine($"   [{k}] grupa={g.GroupId.Substring(0, Math.Min(8, g.GroupId.Length))} " +
-                                  $"aktualne X={aktX:F1} → nowe X={Math.Round(odstep * (k + 1), 0):F1}");
-            }
 
             for (int i = 0; i < grupyPionowePosortowane.Count; i++)
             {
                 double nowaPozycjaX = Math.Round(odstep * (i + 1), 0);
                 var (indexesX1, indexesX2, groupId) = grupyPionowePosortowane[i];
-
-                double aktX = Model.GetPropertyValue(indexesX1[0]);
-                Console.WriteLine($"📐 PION grupa={groupId.Substring(0, Math.Min(8, groupId.Length))}: " +
-                                  $"X {aktX:F1} → {nowaPozycjaX}");
 
                 foreach (var idx in indexesX1)
                     Model.UpdateEditableProperty(idx, nowaPozycjaX);
@@ -1322,36 +1136,18 @@ else
             }
         }
 
-        // ─────────────────────────────────────────────────────────────
-        // 4. Rozstaw POZIOME symetrycznie (Y równo rozłożone w wysokości)
-        //    ⭐ SORTUJ grupy po aktualnym Y żeby nie zamieniać kolejności
-        // ─────────────────────────────────────────────────────────────
         if (poziome && grupyPoziome.Count > 0 && Model.Wysokosc > 0)
         {
             double odstep = Model.Wysokosc / (grupyPoziome.Count + 1);
 
-            // ⭐ Sortuj grupy po aktualnym Y (rosnąco — od góry do dołu)
             var grupyPoziomePosortowane = grupyPoziome
                 .OrderBy(g => Model.GetPropertyValue(g.IndexesY1[0]))
                 .ToList();
-
-            Console.WriteLine($"📐 POZ — sortowanie grup po Y (od góry do dołu):");
-            for (int k = 0; k < grupyPoziomePosortowane.Count; k++)
-            {
-                var g = grupyPoziomePosortowane[k];
-                double aktY = Model.GetPropertyValue(g.IndexesY1[0]);
-                Console.WriteLine($"   [{k}] grupa={g.GroupId.Substring(0, Math.Min(8, g.GroupId.Length))} " +
-                                  $"aktualne Y={aktY:F1} → nowe Y={Math.Round(odstep * (k + 1), 0):F1}");
-            }
 
             for (int i = 0; i < grupyPoziomePosortowane.Count; i++)
             {
                 double nowaPozycjaY = Math.Round(odstep * (i + 1), 0);
                 var (indexesY1, indexesY2, groupId) = grupyPoziomePosortowane[i];
-
-                double aktY = Model.GetPropertyValue(indexesY1[0]);
-                Console.WriteLine($"📐 POZ grupa={groupId.Substring(0, Math.Min(8, groupId.Length))}: " +
-                                  $"Y {aktY:F1} → {nowaPozycjaY}");
 
                 foreach (var idx in indexesY1)
                     Model.UpdateEditableProperty(idx, nowaPozycjaY);
@@ -1361,27 +1157,16 @@ else
             }
         }
 
-        // ─────────────────────────────────────────────────────────────
-        // 5. Styczność zmieniamy tylko w trybie jawnego rozciągania.
-        // Zwykłe „Rozstaw pionowe/poziome” ma zmienić wyłącznie pozycję
-        // na osi, bez zamiany krótkich odcinków w linie na całą wysokość.
-        // ─────────────────────────────────────────────────────────────
         if (rozciagnijLinie)
         {
-            PropagujStycznoscPionowychDoPoziomych(
-                grupyPionowe,
-                grupyPoziome);
+            PropagujStycznoscPionowychDoPoziomych(grupyPionowe, grupyPoziome);
         }
 
-        // ─────────────────────────────────────────────────────────────
-        // 6. Napraw zdegenerowane linie (punkty → odcinki)
-        // ─────────────────────────────────────────────────────────────
         NaprawZdegenerowaneLinie(ShapeService.Shapes, Model.Szerokosc, Model.Wysokosc);
 
         if (rozciagnijLinie)
         {
             Console.WriteLine("📐 PodzielLinie: rozciągam linie do shapes (zmiana wymiarów)");
-
             await LineUtils.ExtendOrShortenLinesWithTangencyAsync(ShapeService.Shapes, 0.5);
             await LineUtils.ShortenLinesInsideShapes(ShapeService.Shapes, 1);
         }
@@ -1393,8 +1178,6 @@ else
                 if (!zakresyPionowePrzedRozstawieniem.TryGetValue(line.ID, out var zakres))
                     continue;
 
-                // Najpierw przywróć wartości modelu, aby zapis do rodzica nie
-                // odtworzył błędnego zakresu z całej ramy.
                 foreach (var (index, prop) in Model.EditableProperties.Select((p, i) => (i, p))
                     .Where(x => x.p.ShapeId == line.ID && x.p.IsPionowa))
                 {
@@ -1405,8 +1188,6 @@ else
                         Model.UpdateEditableProperty(index, zakres.Y2);
                 }
 
-                // Setter właściwości może zmodyfikować line w trakcie pętli;
-                // końcowe UpdatePoints jest źródłem prawdy dla canvasa.
                 line.UpdatePoints(new List<XPoint>
                 {
                     new(line.X1, zakres.Y1),
@@ -1419,12 +1200,6 @@ else
             await ZapiszDoRodzica();
     }
 
-    // ═══════════════════════════════════════════════════════════════
-    //  PROPAGACJA STYCZNOŚCI
-    //  Dla każdej pionowej:
-    //    - Y1 dopasuj do najbliższej poziomej, która jest powyżej / na Y1
-    //    - Y2 dopasuj do najbliższej poziomej, która jest poniżej / na Y2
-    // ═══════════════════════════════════════════════════════════════
     private void PropagujStycznoscPionowychDoPoziomych(
         List<(List<int> IndexesX1, List<int> IndexesX2, string GroupId)> grupyPionowe,
         List<(List<int> IndexesY1, List<int> IndexesY2, string GroupId)> grupyPoziome)
@@ -1435,8 +1210,6 @@ else
             return;
         }
 
-        // Zbierz aktualne Y wszystkich poziomych (jako lista dostępnych granic)
-        // Każda grupa pozioma ma konkretne Y1=Y2 (linia pozioma).
         var pozycjePoziome = new List<double>();
         foreach (var (y1Idxs, y2Idxs, gid) in grupyPoziome)
         {
@@ -1450,34 +1223,25 @@ else
 
         Console.WriteLine($"📐 PropagujStycznosc: Y poziomych = [{string.Join(", ", pozycjePoziome.Select(p => p.ToString("F0")))}]");
 
-        // Dodaj granice okna: 0 i Wysokosc — pionowe zawsze muszą dochodzić do krawędzi okna
         var wszystkieGraniceY = new List<double> { 0 };
         wszystkieGraniceY.AddRange(pozycjePoziome);
         wszystkieGraniceY.Add(Model!.Wysokosc);
         wszystkieGraniceY = wszystkieGraniceY.Distinct().OrderBy(y => y).ToList();
 
-        // Dla każdej pionowej: znajdź przedział, w którym się znajduje
         foreach (var (x1Idxs, x2Idxs, gid) in grupyPionowe)
         {
             if (!x1Idxs.Any())
                 continue;
 
-            // Aktualna pozycja X pionowej
             double xPion = Model!.GetPropertyValue(x1Idxs[0]);
-
-            // Aktualne Y pionowej (przed propagacją)
-            // Trzeba znaleźć właściwości Y1/Y2 dla tej grupy — ale w grupyPionowe
-            // trzymamy tylko indeksy X1/X2, więc musimy zajrzeć do Model
             double y1Aktual = ZnajdzY1DlaGrupy(gid);
             double y2Aktual = ZnajdzY2DlaGrupy(gid);
 
             Console.WriteLine($"📐 Pionowa {gid}: aktualne Y=[{y1Aktual:F0}, {y2Aktual:F0}]");
 
-            // ⭐ Znajdź nowe granice: najbliższa granica <= y1Aktual i najbliższa >= y2Aktual
             double noweY1 = ZnajdzNajblizszaGranice(wszystkieGraniceY, y1Aktual, preferencja: "dolna");
             double noweY2 = ZnajdzNajblizszaGranice(wszystkieGraniceY, y2Aktual, preferencja: "gorna");
 
-            // Zabezpieczenie — Y1 nie może być większe od Y2
             if (noweY1 >= noweY2)
             {
                 Console.WriteLine($"⚠️ Pionowa {gid}: noweY1 ({noweY1:F0}) >= noweY2 ({noweY2:F0}) — pomijam");
@@ -1486,15 +1250,11 @@ else
 
             Console.WriteLine($"📐 Pionowa {gid}: nowe Y=[{noweY1:F0}, {noweY2:F0}]");
 
-            // Zaktualizuj Y1 i Y2 dla tej konkretnej grupy pionowej
             UstawY1DlaGrupy(gid, noweY1);
             UstawY2DlaGrupy(gid, noweY2);
         }
     }
 
-    // ═══════════════════════════════════════════════════════════════
-    //  POMOCNICZE — wyszukiwanie Y1/Y2 i ustawianie w Model
-    // ═══════════════════════════════════════════════════════════════
     private double ZnajdzY1DlaGrupy(string groupId)
     {
         var y1Prop = Model!.EditableProperties
@@ -1558,19 +1318,16 @@ else
     {
         var linie = shapes.OfType<XLineShape>().ToList();
 
-        // ⭐ Znajdź linie poziome (Y wewnątrz okna, nie na krawędziach)
         var liniePoziomeY = linie
-            .Where(l => Math.Abs(l.Y1 - l.Y2) < 0.001)               // pozioma
-            .Where(l => l.Y1 > 0.5 && l.Y1 < wysokosc - 0.5)         // nie na krawędziach
+            .Where(l => Math.Abs(l.Y1 - l.Y2) < 0.001)
+            .Where(l => l.Y1 > 0.5 && l.Y1 < wysokosc - 0.5)
             .Select(l => l.Y1)
             .Distinct()
             .OrderBy(y => y)
             .ToList();
 
-        // ⭐ Zbierz granice: 0, linie poziome, wysokosc
         var granice = new List<double> { 0 };
 
-        // ⭐ Usuń duplikaty z tolerancją
         granice = granice
             .OrderBy(y => y)
             .Aggregate(new List<double>(), (acc, y) =>
@@ -1586,23 +1343,19 @@ else
 
         Console.WriteLine($"🔧 NaprawZdegenerowaneLinie: granice Y = [{string.Join(", ", granice.Select(g => g.ToString("F0")))}]");
 
-        // ⭐ Grupuj punkty-pionowe po X
         var punktyPionowe = linie
             .Where(l => Math.Abs(l.X1 - l.X2) < 0.001 &&
-                        Math.Abs(l.Y1 - l.Y2) < 0.001)               // punkt
+                        Math.Abs(l.Y1 - l.Y2) < 0.001)
             .Where(l => l.StalySlupek || l.RuchomySlupek || l.DualRama)
             .GroupBy(l => Math.Round(l.X1, 0))
             .ToList();
 
         foreach (var grupaX in punktyPionowe)
         {
-            // ⭐ Sortuj punkty w grupie po Y (od góry do dołu)
             var punkty = grupaX.OrderBy(l => l.Y1).ToList();
 
-            Console.WriteLine($"🔧 Grupa X={grupaX.Key:F0}: {punkty.Count} punktów, " +
-                              $"przedziały={granice.Count - 1}");
+            Console.WriteLine($"🔧 Grupa X={grupaX.Key:F0}: {punkty.Count} punktów, przedziały={granice.Count - 1}");
 
-            // ⭐ KLUCZOWE: przypisz kolejne przedziały do kolejnych punktów
             for (int i = 0; i < punkty.Count; i++)
             {
                 var line = punkty[i];
@@ -1611,18 +1364,15 @@ else
 
                 if (i < granice.Count - 1)
                 {
-                    // ⭐ Punkt i-ty → przedział i-ty
                     yStart = granice[i];
                     yEnd = granice[i + 1];
                 }
                 else
                 {
-                    // Więcej punktów niż przedziałów – ostatni przedział
                     yStart = granice[granice.Count - 2];
                     yEnd = granice[granice.Count - 1];
                 }
 
-                // ⭐ Zabezpieczenie przed zerową długością
                 if (Math.Abs(yEnd - yStart) < 0.5)
                 {
                     Console.WriteLine($"⚠️ NaprawZdegenerowaneLinie: przedział zerowy dla punktu Y={line.Y1:F0}. Pomijam.");
@@ -1640,13 +1390,7 @@ else
     }
 
     // ═══════════════════════════════════════════════════════════════
-    //  USUŃ Linię — wyszukiwanie po indeksie właściwości
-    //  (analogicznie do HandleLiniaPionowaChange(index, value))
-    //
-    //  1. Bierze właściwość o `index`
-    //  2. Wyznacza jej grupę: (SplitGroupId ?? ShapeId) — czyli CAŁĄ linię
-    //  3. Usuwa XLineShape z ShapeService.Shapes
-    //  4. Usuwa wszystkie właściwości tej grupy z Model.EditableProperties
+    //  USUŃ Linię
     // ═══════════════════════════════════════════════════════════════
     private async Task UsunLinie(int index)
     {
@@ -1669,7 +1413,6 @@ else
         Console.WriteLine($"🗑️ UsunLinie(index={index}): label='{prop.Label}', " +
                           $"groupId={groupId}, shapeId={shapeId}");
 
-        // 1) usuń kształt z ShapeService
         if (!string.IsNullOrEmpty(shapeId) && ShapeService?.Shapes != null)
         {
             var shape = ShapeService.Shapes.FirstOrDefault(s => s.ID == shapeId);
@@ -1680,7 +1423,6 @@ else
             }
         }
 
-        // 2) usuń WSZYSTKIE właściwości tej grupy (cała linia, nie tylko jedna)
         var doUsuniecia = Model.EditableProperties
             .Where(p => (p.SplitGroupId ?? p.ShapeId) == groupId)
             .ToList();
@@ -1690,100 +1432,12 @@ else
 
         Console.WriteLine($"   → usunięto {doUsuniecia.Count} właściwości grupy {groupId}");
 
-        // 3) jeśli kalkulator był otwarty na usuwanej właściwości — zamknij
-        if (_currentEditingIndex == index || _currentEditingIndex >= Model.EditableProperties.Count)
-        {
-            _calculatorVisible = false;
-            _currentEditingIndex = -1;
-        }
-
-        // 4) odśwież rodzica + UI
         await ZapiszDoRodzica();
         StateHasChanged();
     }
 
-    private void AppendToCalculator(string value) => _calculatorExpression += value;
-
-    private void ClearCalculator() => _calculatorExpression = "";
-
-    private void BackspaceCalculator()
-    {
-        if (_calculatorExpression.Length > 0)
-            _calculatorExpression = _calculatorExpression.Substring(0, _calculatorExpression.Length - 1);
-    }
-
-    private void UseCurrentValue()
-    {
-        if (Model?.EditableProperties != null && _currentEditingIndex >= 0 &&
-            _currentEditingIndex < Model.EditableProperties.Count)
-        {
-            _calculatorExpression = Model.GetPropertyValue(_currentEditingIndex).ToString();
-        }
-    }
-
-    private void CalculateResult()
-    {
-        try
-        {
-            if (string.IsNullOrWhiteSpace(_calculatorExpression))
-                return;
-
-            var dataTable = new System.Data.DataTable();
-            var result = dataTable.Compute(
-                _calculatorExpression.Replace("×", "*").Replace("÷", "/").Replace("−", "-"),
-                null);
-            _calculatorExpression = Convert.ToDouble(result).ToString("0.#####");
-        }
-        catch
-        {
-            _calculatorExpression = "Błąd";
-            Task.Delay(1000).ContinueWith(_ =>
-            {
-                _calculatorExpression = "";
-                InvokeAsync(StateHasChanged);
-            });
-        }
-    }
-
-    private async Task HandleCalculatorOk()
-    {
-        if (_currentEditingIndex >= 0 && !string.IsNullOrWhiteSpace(_calculatorExpression))
-        {
-            try
-            {
-                var dataTable = new System.Data.DataTable();
-                var result = dataTable.Compute(
-                    _calculatorExpression.Replace("×", "*").Replace("÷", "/").Replace("−", "-"),
-                    null);
-                double finalValue = Convert.ToDouble(result);
-
-                Model.UpdateEditableProperty(_currentEditingIndex, finalValue);
-                await ZapiszDoRodzica();
-            }
-            catch
-            {
-                Model.UpdateEditableProperty(_currentEditingIndex, 0);
-                await ZapiszDoRodzica();
-            }
-        }
-
-        _calculatorVisible = false;
-        _currentEditingIndex = -1;
-    }
-
-    private Task HandleCalculatorCancel()
-    {
-        _calculatorVisible = false;
-        _currentEditingIndex = -1;
-        return Task.CompletedTask;
-    }
-
     /// <summary>
-    /// Dla każdej pionowej: Y1 = najbliższa granica (pozioma lub 0/Wysokosc) poniżej aktualnego Y1,
-    ///                     Y2 = najbliższa granica powyżej aktualnego Y2.
-    /// Dla każdej poziomej: X1 = najbliższa granica (pionowa lub 0/Szerokosc) po lewej,
-    ///                     X2 = najbliższa granica po prawej.
-    /// Styczność: linia jest styczna z inną linią, jeśli ich współrzędne są równe (±tolerancja).
+    /// Propagacja styczności wszystkich linii (pionowe ↔ poziome).
     /// </summary>
     private async Task PropagujStycznoscWszystkichLiniiAsync()
     {
@@ -1791,9 +1445,6 @@ else
 
         const double tolerancja = 0.5;
 
-        // ──────────────────────────────────────────────────────────────
-        // 1. Zbierz AKTUALNE pozycje wszystkich linii
-        // ──────────────────────────────────────────────────────────────
         var pionowe = Model.EditableProperties
             .Select((p, i) => (Index: i, Prop: p))
             .Where(x => x.Prop.IsPionowa &&
@@ -1842,18 +1493,12 @@ else
             .Where(g => g.X1Indexes.Any() && g.X2Indexes.Any() && g.Y1Indexes.Any())
             .ToList();
 
-        // ──────────────────────────────────────────────────────────────
-        // 2. Dla każdej pionowej — dopasuj Y1/Y2
-        // ──────────────────────────────────────────────────────────────
         foreach (var p in pionowe)
         {
             double xPion = Model.GetPropertyValue(p.X1Indexes[0]);
             double y1 = Model.GetPropertyValue(p.Y1Indexes[0]);
             double y2 = Model.GetPropertyValue(p.Y2Indexes[0]);
 
-            // Granice Y dostępne dla tej pionowej:
-            //   - 0 i Wysokosc (region okna)
-            //   - Y poziomych, które przecinają pionową w jej X
             var graniceY = new List<double> { 0, Model.Wysokosc };
 
             foreach (var h in poziome)
@@ -1862,18 +1507,15 @@ else
                 double hx2 = Model.GetPropertyValue(h.X2Indexes[0]);
                 double hy = Model.GetPropertyValue(h.Y1Indexes[0]);
 
-                // Pozioma przecina pionową, jeśli jej zakres X zawiera xPion
                 if (hx1 - tolerancja <= xPion && xPion <= hx2 + tolerancja)
                     graniceY.Add(hy);
             }
 
             graniceY = graniceY.Distinct().OrderBy(y => y).ToList();
 
-            // Y1: najbliższa granica <= aktualne y1 (z tolerancją)
             var kandY1 = graniceY.Where(g => g <= y1 + tolerancja).ToList();
             double noweY1 = kandY1.Any() ? kandY1.Max() : graniceY.First();
 
-            // Y2: najbliższa granica >= aktualne y2
             var kandY2 = graniceY.Where(g => g >= y2 - tolerancja).ToList();
             double noweY2 = kandY2.Any() ? kandY2.Min() : graniceY.Last();
 
@@ -1885,9 +1527,6 @@ else
             Console.WriteLine($"📐 Pionowa {p.GroupId}: Y=[{y1:F0},{y2:F0}] → [{noweY1:F0},{noweY2:F0}]");
         }
 
-        // ──────────────────────────────────────────────────────────────
-        // 3. Dla każdej poziomej — dopasuj X1/X2
-        // ──────────────────────────────────────────────────────────────
         foreach (var h in poziome)
         {
             double yPoz = Model.GetPropertyValue(h.Y1Indexes[0]);
@@ -1902,7 +1541,6 @@ else
                 double py1 = Model.GetPropertyValue(p.Y1Indexes[0]);
                 double py2 = Model.GetPropertyValue(p.Y2Indexes[0]);
 
-                // Pionowa przecina poziomą, jeśli jej zakres Y zawiera yPoz
                 if (py1 - tolerancja <= yPoz && yPoz <= py2 + tolerancja)
                     graniceX.Add(px);
             }

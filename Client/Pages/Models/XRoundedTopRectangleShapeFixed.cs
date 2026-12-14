@@ -36,8 +36,7 @@ namespace GEORGE.Client.Pages.Models
                 if (Math.Abs(_width - value) > 0.001)
                 {
                     _width = Math.Max(100, value);
-                    // Łuk musi pozostać wewnątrz rzeczywistej obwiedni.
-                    _arcHeight = Math.Min(_arcHeight, GetMaximumArcHeight());
+                    _arcHeight = Math.Min(_arcHeight, GetMaximumArcHeight());  // <-- już jest
                     _radius = CalculateRadiusFromArcGeometry(_width, _arcHeight);
                     MarkGeometryDirty();
                     if (!_isUpdating)
@@ -57,8 +56,9 @@ namespace GEORGE.Client.Pages.Models
             {
                 if (Math.Abs(_height - value) > 0.001)
                 {
+                    Console.WriteLine($"[Height setter] {_height} -> {value}\n{Environment.StackTrace}");
                     _height = Math.Max(100, value);
-                    _arcHeight = Math.Min(_arcHeight, GetMaximumArcHeight());
+                    _arcHeight = Math.Min(_arcHeight, GetMaximumArcHeight());  // <-- już jest
                     _radius = CalculateRadiusFromArcGeometry(_width, _arcHeight);
                     MarkGeometryDirty();
                     if (!_isUpdating)
@@ -82,12 +82,11 @@ namespace GEORGE.Client.Pages.Models
             get => _arcHeight;
             set
             {
-                double newValue = Math.Clamp(value, 25, GetMaximumArcHeight());
+                double newValue = Math.Clamp(value, GetMinimumArcHeight(), GetMaximumArcHeight());
                 if (Math.Abs(_arcHeight - newValue) > 0.001)
                 {
                     _arcHeight = Math.Round(newValue, 3);
-
-                    _radius = CalculateRadiusFromArcGeometry(_width, _arcHeight); // Użyj Width, nie _width
+                    _radius = CalculateRadiusFromArcGeometry(_width, _arcHeight);
                     MarkGeometryDirty();
                     if (!_isUpdating)
                     {
@@ -129,10 +128,13 @@ namespace GEORGE.Client.Pages.Models
 
         private double GetMaximumArcHeight()
         {
-            // Łuk górny jest wpisany w prostokąt: ArcHeight jest częścią
-            // Height, a nie dodatkową wysokością poza konturem.
-            return Math.Max(25, Math.Min(_height / 2.0, _width / 2.0));
+            // Łuk musi się zmieścić: nie więcej niż Width/2 i nie więcej niż Height.
+            double maxByWidth = _width / 2.0;
+            double maxByHeight = _height;       // Height >= ArcHeight
+            return Math.Max(10, Math.Min(maxByWidth, maxByHeight));
         }
+
+        private double GetMinimumArcHeight() => 10.0;
 
         // Cache dla CalculateArcGeometry
         private (double centerX, double centerY, double startAngle, double endAngle)? _cachedArcGeometry;
@@ -398,8 +400,25 @@ namespace GEORGE.Client.Pages.Models
             return edges;
         }
 
+        private bool _suppressUpdatePoints = false;
+
+        public IDisposable SuppressUpdatePoints()
+        {
+            _suppressUpdatePoints = true;
+            return new DisposableAction(() => _suppressUpdatePoints = false);
+        }
+
+        private sealed class DisposableAction : IDisposable
+        {
+            private readonly Action _action;
+            public DisposableAction(Action action) => _action = action;
+            public void Dispose() => _action?.Invoke();
+        }
+
         public void UpdatePoints(List<XPoint> newPoints)
         {
+            if (_suppressUpdatePoints) return;   // <-- ignoruj
+
             if (newPoints == null || newPoints.Count < 5) return;
 
             Points = newPoints.ToList();
@@ -508,7 +527,7 @@ namespace GEORGE.Client.Pages.Models
             Height = Math.Max(100, Height * scale);
             //_arcHeight = Math.Clamp(_arcHeight, 25, GetMaximumArcHeight());
             //Radius = CalculateRadiusFromArcGeometry(_width, _arcHeight);
-           // ArcHeight = _arcHeight;
+            // ArcHeight = _arcHeight;
 
             MarkGeometryDirty();
             CalculatePointsFromProperties();
@@ -570,7 +589,7 @@ namespace GEORGE.Client.Pages.Models
         }, NazwaObj, false, false, false, false, true),
 
         new EditableProperty("Wysokość łuku: ", () => ArcHeight, v => {
-            ArcHeight = Math.Clamp(v, 25, Height); // Setter sam przeliczy radius
+        ArcHeight = v;   // setter sam clampuje do [10, min(W/2, H)]
         }, NazwaObj, false, false, false, false, true),
 
         new EditableProperty("Podział na elementy: ", () => IloscElementowLuki, v => {

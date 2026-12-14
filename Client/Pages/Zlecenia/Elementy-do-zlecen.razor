@@ -466,10 +466,10 @@
                         <PropertyColumn Width="95" Title="Data Zapisu" Property="c => c.ElemetZamDoZlecen.DataZapisu" Format="yyyy-MM-dd HH:mm:ss" />
                         <!-- Przykład kolumny z niestandardowym renderowaniem komórki -->
                         <ActionColumn Title="Akcja" Width="100" Fixed="right">
-                    @if (boolAdmin || boolZmiana)
+                            @if (boolAdmin || boolZmiana)
                             {
                                 <Popconfirm Placement="@Placement.Left" Title="Czy chcesz edytować pozycję?"
-                                            OnConfirm="()=> editRow(context.ElemetZamDoZlecen.Id)"
+                                            OnConfirm="()=> editRow(context.ElemetZamDoZlecen.Id, context.ElemetZamDoZlecen.RowIdZlecenia)"
                                             OkText="Tak"
                                             CancelText="Nie">
                                     <a>Edytuj</a>
@@ -578,28 +578,36 @@
     </div>
 </div>
 
-<div class="modal fade @classShow" tabindex="-1" style="display: @display;">
-    <div class="modal-dialog modal-lg">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title">Poz. do zamówienia dodaj / zmień</h5>
-                <button type="button" class="close" data-dismiss="modal" aria-label="Close" @onclick="HandleCancel">
-                    <span aria-hidden="true">&times;</span>
-                </button>
-            </div>
-            <div class="modal-body">
-                @if (elementyDoZlecen != null && elementyZamowienia.ElemetZamDoZlecen != null)
-                {
-                    <NowaPozZamowienia elementyZamowienia="elementyZamowienia" elementyDoZlecen="elementyDoZlecen" OnButtonClicked="CloseModal" user="@user" />
-                }
-                else
-                {
-                    <h4>Czekaj na załadowanie formatki!!!</h4>
-                }
+@if (_visible)
+{
+    <div class="modal fade show" tabindex="-1" style="display: block;" role="dialog">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Poz. do zamówienia dodaj / zmień</h5>
+                    <button type="button" class="close" aria-label="Close" @onclick="HandleCancel">
+                        <span aria-hidden="true">&times;</span>
+                    </button>
+                </div>
+                <div class="modal-body">
+                    @if (elementyDoZlecen != null && elementyZamowienia?.ElemetZamDoZlecen != null)
+                    {
+                        <NowaPozZamowienia @key="modalKey"
+                                           elementyZamowienia="elementyZamowienia"
+                                           elementyDoZlecen="elementyDoZlecen"
+                                           OnButtonClicked="CloseModal"
+                                           user="@user" />
+                    }
+                    else
+                    {
+                        <h4>Czekaj na załadowanie formatki!!!</h4>
+                    }
+                </div>
             </div>
         </div>
     </div>
-</div>
+    <div class="modal-backdrop fade show"></div>
+}
 
 <Modal Title="@("Dodaj nowy wzorzec kompletacji")"
        Visible="@_visibleGrup"
@@ -2187,41 +2195,44 @@
         }
     }
 
-    public async Task editRow(long id)
+    private Guid modalKey = Guid.NewGuid();
+
+    public async Task editRow(long id, string rwid)
     {
-        //listOfData = listOfData.Where(d => d.Id != id).ToArray();
         if (elementyDoZlecen == null) return;
 
-        oryginalElementyDoZlecen = elementyDoZlecen.DeepCopyList();
-
-        // Logika edycji
+        // ⭐ Jeśli modal jest już otwarty – najpierw go zamknij (bez przeładowania)
         if (_visible)
         {
-            _visible = false;
-            await HideDialog();
+            await HandleCancel();
         }
-        else
+
+        // ⭐ Backup przed edycją (do anulowania)
+        oryginalElementyDoZlecen = elementyDoZlecen.DeepCopyList();
+
+        // ⭐ Świeży klucz – gwarantuje nowy komponent NowaPozZamowienia
+        modalKey = Guid.NewGuid();
+
+        // Znajdź element do edycji
+        var listOfData = elementyDoZlecen
+            .Where(d => d.ElemetZamDoZlecen.Id == id)
+            .ToArray();
+
+        if (listOfData.Length == 0)
         {
-            elementyZamowienia = new ElemetZamDoZlecenWithProducent();
-
-            var listOfData = elementyDoZlecen.Where(d => d.ElemetZamDoZlecen.Id == id).ToArray();
-
-            // Pobierz elementyZamowienia na podstawie indeksu wiersza
-            if (listOfData != null && listOfData.Count() > 0)
-            {
-                cid = id;
-
-                elementyZamowienia = listOfData[0];
-
-                _visible = true;
-
-                await ShowDialog();
-            }
-
-            // Wyświetl numer zamówienia w konsoli
-            Console.WriteLine(elementyZamowienia.ElemetZamDoZlecen.NazwaProduktu);
+            Console.WriteLine($"[editRow] Nie znaleziono elementu Id={id}");
+            return;
         }
 
+        cid = id;
+
+        // ⭐ Nowy obiekt (nie współdzielony z listą) – edycja nie modyfikuje listy w tle
+        elementyZamowienia = listOfData[0];
+
+        _visible = true;
+        await InvokeAsync(StateHasChanged);
+
+        Console.WriteLine(elementyZamowienia.ElemetZamDoZlecen.NazwaProduktu);
     }
 
     private async Task CloseModal()
@@ -2232,15 +2243,24 @@
 
         await HandleCancel();
 
-        if (elementyDoZlecen != null) oryginalElementyDoZlecen = elementyDoZlecen.DeepCopyList();
+        if (elementyDoZlecen != null)
+            oryginalElementyDoZlecen = elementyDoZlecen.DeepCopyList();
 
-        elementyDoZlecen = await Http.GetFromJsonAsync<List<ElemetZamDoZlecenWithProducent>>($"api/ElementyDoZlecen/rowid/{RowIdZlecenia}");
+        elementyDoZlecen = await Http.GetFromJsonAsync<List<ElemetZamDoZlecenWithProducent>>(
+            $"api/ElementyDoZlecen/rowid/{RowIdZlecenia}");
+
+        await InvokeAsync(StateHasChanged);
     }
 
-    public async Task HandleCancel()
+    private async Task HandleCancel()
     {
-        _visibleGrup = false;
-        await HideDialog();
+        _visible = false;
+
+        // ⭐ Czyścimy dane modala – przy kolejnym otwarciu @if zadziała od zera
+        elementyZamowienia = null!;
+        modalKey = Guid.NewGuid();
+
+        await InvokeAsync(StateHasChanged);
     }
 
     public async Task HandleCloseAdd()
