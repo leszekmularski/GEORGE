@@ -1,4 +1,5 @@
 ﻿using GEORGE.Client.Pages.Models;
+using GEORGE.Client.Pages.Wyroby;
 using GEORGE.Shared.ViewModels;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -973,9 +974,9 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         /// Filtr arcBaseY ogranicza do górnej części okręgu (części łuku).
         /// </summary>
         public static async Task ExtendOrShortenLineToCircle(
-    XLineShape line,
-    XPoint arcCenter, double radius, double? arcBaseY = null)
-        {
+        XLineShape line,
+        XPoint arcCenter, double radius, double? arcBaseY = null)
+            {
             double dx = line.X2 - line.X1;
             double dy = line.Y2 - line.Y1;
             if (Math.Abs(dx) < 1e-9 && Math.Abs(dy) < 1e-9) return;
@@ -1359,6 +1360,40 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         {
             if (shapes == null || shapes.Count == 0) return;
 
+            foreach (var shape in shapes)
+            {
+                _logger.LogDebug(
+                    $"🔎 BBOX DIAGNOSTYKA: {shape.GetType().Name} " +
+                    $"ID={shape.ID}");
+
+                _logger.LogDebug(
+                    $"   Szerokosc={shape.Szerokosc:F2}, " +
+                    $"Wysokosc={shape.Wysokosc:F2}");
+
+                var bbox = shape.GetBoundingBox();
+
+                _logger.LogDebug(
+                    $"   GetBoundingBox: " +
+                    $"X={bbox.X:F2}, Y={bbox.Y:F2}, " +
+                    $"W={bbox.Width:F2}, H={bbox.Height:F2}");
+
+                if (shape is XCircleShape circle)
+                {
+                    _logger.LogDebug(
+                        $"   Circle: X={circle.X:F2}, " +
+                        $"Y={circle.Y:F2}, " +
+                        $"Radius={circle.Radius:F2}, " +
+                        $"Points={circle.Points?.Count ?? 0}");
+
+                    foreach (var p in circle.Points.Take(4))
+                    {
+                        _logger.LogDebug(
+                            $"      Point: X={p.X:F2}, Y={p.Y:F2}");
+                    }
+                }
+            }
+
+
             var (minX, minY, maxX, maxY) = ObliczWspolnyBBox(shapes);
 
             double aktualnaSzerokosc = maxX - minX;
@@ -1400,6 +1435,7 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         /// Skaluje WSZYSTKIE kształty z osobnymi skalami X i Y (rozciąga).
         /// ⭐ Poprawka: pomija XLineShape, filtruje zerowe bbox.
         /// </summary>
+
         public static void SkalujShapesDoWymiarowRozciagajac(
             List<IShapeDC> shapes,
             double docelowaSzerokosc,
@@ -1412,12 +1448,12 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
             {
                 _logger.LogDebug(
                     "⚠️ SkalujShapesDoWymiarowRozciagajac: " +
-                    "docelowa szerokość lub wysokość jest nieprawidłowa.");
+                    "Nieprawidłowe wymiary docelowe.");
                 return;
             }
 
-            // Wymiar docelowy opisuje obrys okna, a nie obwiednię linii podziału.
-            // Linie nie mogą wpływać na współczynniki skali.
+            // 1. Obliczamy BBox wyłącznie na podstawie obiektów konturu.
+            // Linie podziału nie wpływają na skalowanie okna.
             var shapesKonturu = shapes
                 .Where(shape => shape is not XLineShape)
                 .ToList();
@@ -1436,10 +1472,11 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
                 aktualnaWysokosc < 0.001)
             {
                 _logger.LogDebug(
-                    "⚠️ SkalujShapesDoWymiarowRozciagajac: zerowy bbox, pomijam");
+                    "⚠️ SkalujShapesDoWymiarowRozciagajac: zerowy BBox.");
                 return;
             }
 
+            // 2. Współczynniki skalowania.
             double scaleX = docelowaSzerokosc / aktualnaSzerokosc;
             double scaleY = docelowaWysokosc / aktualnaWysokosc;
 
@@ -1447,41 +1484,54 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
             double offsetY = -minY * scaleY;
 
             _logger.LogDebug(
-                $"📐 SkalujShapes (rozciąganie): " +
-                $"{aktualnaSzerokosc:F1}x{aktualnaWysokosc:F1} → " +
-                $"{docelowaSzerokosc:F1}x{docelowaWysokosc:F1} " +
-                $"(scaleX={scaleX:F4}, scaleY={scaleY:F4})");
+                $"📐 Skalowanie: " +
+                $"{aktualnaSzerokosc:F2}x{aktualnaWysokosc:F2} → " +
+                $"{docelowaSzerokosc:F2}x{docelowaWysokosc:F2} | " +
+                $"scaleX={scaleX:F5}, scaleY={scaleY:F5}");
 
-            // Zapamiętujemy kierunki osiowe przed skalowaniem.
+            // 3. Zapamiętujemy kierunki linii.
             var kierunkiOsiowe =
                 ZapamietajKierunkiOsiowe(shapes.OfType<XLineShape>());
 
-            // Kopia zachowuje kolejność obiektów z oryginalnej listy.
-            // Nie sortujemy linii ani nie zmieniamy ich ról konstrukcyjnych.
+            // Zachowujemy pierwotną kolejność obiektów.
             var shapesWKolejnosci = shapes.ToList();
 
-            _logger.LogDebug(
-                $"📋 Skalowanie obiektów w pierwotnej kolejności: " +
-                $"{shapesWKolejnosci.Count}");
-
+            // 4. Transformacja wszystkich obiektów.
             foreach (var shape in shapesWKolejnosci)
             {
                 if (shape is XLineShape line)
                 {
                     _logger.LogDebug(
-                        $"🔵 PRZED Transform LINE " +
+                        $"🔵 PRZED LINE " +
                         $"{line.ID.Substring(0, Math.Min(8, line.ID.Length))}: " +
                         $"({line.X1:F2};{line.Y1:F2}) → " +
-                        $"({line.X2:F2};{line.Y2:F2}) | " +
-                        $"Staly={line.StalySlupek}, " +
-                        $"Ruchomy={line.RuchomySlupek}, " +
-                        $"DualRama={line.DualRama}");
+                        $"({line.X2:F2};{line.Y2:F2})");
                 }
 
-                shape.Transform(scaleX, scaleY, offsetX, offsetY);
+                // Każdy obiekt otrzymuje tę samą transformację współrzędnych.
+                shape.Transform(
+                    scaleX,
+                    scaleY,
+                    offsetX,
+                    offsetY);
 
-                if (shape is not XLineShape)
+                // 5. Obsługa okręgu.
+                if (shape is XCircleShape circle)
                 {
+                    // Nie ustawiamy ponownie Szerokosc i Wysokosc!
+                    // Obie właściwości w obecnej klasie korzystają z Radius.
+                    // Promień jest aktualizowany przez Transform().
+
+                    _logger.LogDebug(
+                        $"⭕ OKRĄG PO TRANSFORM: " +
+                        $"X={circle.X:F2}, Y={circle.Y:F2}, " +
+                        $"Radius={circle.Radius:F2}, " +
+                        $"Szerokosc={circle.Szerokosc:F2}, " +
+                        $"Wysokosc={circle.Wysokosc:F2}");
+                }
+                else if (shape is not XLineShape)
+                {
+                    // Pozostałe kształty zachowują dotychczasowy mechanizm.
                     shape.Szerokosc = docelowaSzerokosc;
                     shape.Wysokosc = docelowaWysokosc;
                 }
@@ -1489,22 +1539,19 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
                 if (shape is XLineShape linePo)
                 {
                     _logger.LogDebug(
-                        $"🔴 PO Transform LINE " +
+                        $"🔴 PO LINE " +
                         $"{linePo.ID.Substring(0, Math.Min(8, linePo.ID.Length))}: " +
-                        $"({linePo.X1:F2},{linePo.Y1:F2}) → " +
-                        $"({linePo.X2:F2},{linePo.Y2:F2}) | " +
-                        $"Staly={linePo.StalySlupek}, " +
-                        $"Ruchomy={linePo.RuchomySlupek}, " +
-                        $"DualRama={linePo.DualRama}");
+                        $"({linePo.X1:F2};{linePo.Y1:F2}) → " +
+                        $"({linePo.X2:F2};{linePo.Y2:F2})");
                 }
             }
 
-            // Przywracamy kierunki pionowe i poziome po transformacji.
+            // 6. Przywracamy kierunki pionowe i poziome.
             PrzywrocKierunkiOsiowe(kierunkiOsiowe);
 
             _logger.LogDebug(
                 "✅ SkalujShapesDoWymiarowRozciagajac: " +
-                "skalowanie zakończone, kolejność listy zachowana.");
+                "skalowanie zakończone.");
         }
 
         private static Dictionary<XLineShape, bool> ZapamietajKierunkiOsiowe(
@@ -1593,19 +1640,58 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         /// </summary>
 
         private static (double MinX, double MinY, double MaxX, double MaxY)
-            ObliczWspolnyBBox(List<IShapeDC> shapes)
+        ObliczWspolnyBBox(List<IShapeDC> shapes)
         {
             double minX = double.PositiveInfinity;
             double minY = double.PositiveInfinity;
             double maxX = double.NegativeInfinity;
             double maxY = double.NegativeInfinity;
 
+            void DodajPunkt(double x, double y)
+            {
+                if (!double.IsFinite(x) || !double.IsFinite(y))
+                    return;
+
+                minX = Math.Min(minX, x);
+                minY = Math.Min(minY, y);
+                maxX = Math.Max(maxX, x);
+                maxY = Math.Max(maxY, y);
+            }
+
+            if (shapes == null || shapes.Count == 0)
+                return (0, 0, 0, 0);
+
             foreach (var shape in shapes)
             {
                 if (shape == null)
                     continue;
 
-                // Zawsze używamy współrzędnych nominalnych.
+                // -------------------------------------------------
+                // 1. OKRĄG – obliczamy BBox bezpośrednio z promienia
+                // -------------------------------------------------
+                if (shape is XCircleShape circle)
+                {
+                    double x = circle.X;
+                    double y = circle.Y;
+                    double radius = Math.Abs(circle.Radius);
+
+                    if (!double.IsFinite(x) ||
+                        !double.IsFinite(y) ||
+                        !double.IsFinite(radius) ||
+                        radius <= 0)
+                    {
+                        continue;
+                    }
+
+                    DodajPunkt(x - radius, y - radius);
+                    DodajPunkt(x + radius, y + radius);
+
+                    continue;
+                }
+
+                // -------------------------------------------------
+                // 2. POZOSTAŁE KSZTAŁTY – punkty nominalne
+                // -------------------------------------------------
                 var points = shape.GetNominalPoints();
 
                 if (points == null || points.Count == 0)
@@ -1613,19 +1699,16 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
 
                 foreach (var p in points)
                 {
-                    if (p.IsEmpty ||
-                        !double.IsFinite(p.X) ||
-                        !double.IsFinite(p.Y))
+                    if (p.IsEmpty || p.IsEmpty)
                         continue;
 
-                    minX = Math.Min(minX, p.X);
-                    minY = Math.Min(minY, p.Y);
-
-                    maxX = Math.Max(maxX, p.X);
-                    maxY = Math.Max(maxY, p.Y);
+                    DodajPunkt(p.X, p.Y);
                 }
             }
 
+            // -------------------------------------------------
+            // 3. KONTROLA WYNIKU
+            // -------------------------------------------------
             if (!double.IsFinite(minX) ||
                 !double.IsFinite(minY) ||
                 !double.IsFinite(maxX) ||

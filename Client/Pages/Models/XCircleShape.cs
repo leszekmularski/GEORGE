@@ -13,6 +13,8 @@ namespace GEORGE.Client.Pages.Models
         private double _x;
         private double _y;
         private double _radius;
+        private double _radiusX;
+        private double _radiusY;
         private double _scaleFactor = 1.0;
         private List<XPoint> _points = new List<XPoint>();
         public List<XPoint> NominalPoints { get; set; } = new();
@@ -67,16 +69,36 @@ namespace GEORGE.Client.Pages.Models
 
         public string NazwaObj { get; set; } = "Okrąg";
 
+        public double RadiusX
+        {
+            get => _radiusX;
+            set
+            {
+                _radiusX = value;
+                UpdateCirclePoints();
+            }
+        }
+
+        public double RadiusY
+        {
+            get => _radiusY;
+            set
+            {
+                _radiusY = value;
+                UpdateCirclePoints();
+            }
+        }
+
         public double Szerokosc
         {
-            get => Radius * 2;
-            set => Radius = value / 2;
+            get => RadiusX * 2;
+            set => RadiusX = value / 2;
         }
 
         public double Wysokosc
         {
-            get => Radius * 2;
-            set => Radius = value / 2;
+            get => RadiusY * 2;
+            set => RadiusY = value / 2;
         }
 
         public List<XPoint> Points
@@ -179,6 +201,7 @@ namespace GEORGE.Client.Pages.Models
         {
             new EditableProperty("X: ", () => X, v => X = v, NazwaObj, true, true, false, true),
             new EditableProperty("Y: ", () => Y, v => Y = v, NazwaObj, true, true,false, true),
+            new EditableProperty("Średnica okna : ", () => Radius * 2, v => { Szerokosc = v ; Wysokosc = v; }, NazwaObj, true, false, false, false, true),
             new EditableProperty("Promień Okna: ", () => Radius, v => Radius = v, NazwaObj, false, false, false, false, true),
             new EditableProperty("Podział na elementy: ", () => IloscElementowLuki, v => IloscElementowLuki = (int)v, NazwaObj),
             new EditableProperty("Skala: ", () => _scaleFactor, v => _scaleFactor = v, NazwaObj, true, false, false, true)
@@ -220,14 +243,31 @@ namespace GEORGE.Client.Pages.Models
             Transform(scaleX, scaleY, offsetX, offsetY);
         }
 
-        public void Transform(double scaleX, double scaleY, double offsetX, double offsetY)
+        public void Transform(
+            double scaleX,
+            double scaleY,
+            double offsetX,
+            double offsetY)
         {
-            X = (X * scaleX) + offsetX;
-            Y = (Y * scaleY) + offsetY;
-            double avgScale = (scaleX + scaleY) / 2;
-            Radius *= avgScale;
+            // Zapamiętaj środek przed transformacją
+            double oldX = X;
+            double oldY = Y;
+            double oldRadius = Radius;
+
+            // Transformacja środka
+            _x = oldX * scaleX + offsetX;
+            _y = oldY * scaleY + offsetY;
+
+            // Zachowanie okręgu – średnia skala osi
+            double avgScale = (Math.Abs(scaleX) + Math.Abs(scaleY)) / 2.0;
+
+            _radius = oldRadius * avgScale;
             _scaleFactor *= avgScale;
+
+            // Odśwież punkty okręgu
+            UpdateCirclePoints();
         }
+
 
         public void UpdatePoints(List<XPoint> newPoints)
         {
@@ -252,9 +292,10 @@ namespace GEORGE.Client.Pages.Models
             for (int i = 0; i < segments; i++)
             {
                 double angle = 2 * Math.PI * i / segments;
+
                 points.Add(new XPoint(
-                    X + Radius * Math.Cos(angle),
-                    Y + Radius * Math.Sin(angle)
+                    X + RadiusX * Math.Cos(angle),
+                    Y + RadiusY * Math.Sin(angle)
                 ));
             }
 

@@ -6974,6 +6974,32 @@ namespace GEORGE.Client.Pages.Okna
             return (float)angle;
         }
 
+        /// <summary>
+        /// Wyznacza stronę boku dla wielokąta o > 4 wierzchołkach (okrąg, wielokąt).
+        /// Używa pozycji środka boku względem środka ciężkości bryły — stabilne
+        /// niezależnie od kąta cięciwy. Dla prostokąta (4 wierzchołki) NIE jest wołane.
+        /// </summary>
+        private static string OkreslStronePozycyjnie(List<XPoint> outer, int i, int next)
+        {
+            // Środek ciężkości bryły
+            double cx = 0, cy = 0;
+            foreach (var p in outer) { cx += p.X; cy += p.Y; }
+            cx /= outer.Count; cy /= outer.Count;
+
+            // Środek boku
+            double mx = (outer[i].X + outer[next].X) / 2.0;
+            double my = (outer[i].Y + outer[next].Y) / 2.0;
+
+            double dx = mx - cx;
+            double dy = my - cy;
+
+            // Klasyfikacja po dominującej osi (Y w dół na canvasie → Góra = mniejsze Y)
+            if (Math.Abs(dx) > Math.Abs(dy))
+                return dx > 0 ? "Prawa" : "Lewa";
+            else
+                return dy > 0 ? "Dół" : "Góra";
+        }
+
         // ============================================================
         // ObliczDlugoscKonturu / DlugoscLukuKontur / OdlegloscKontur
         // ============================================================

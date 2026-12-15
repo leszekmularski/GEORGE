@@ -49,7 +49,7 @@ window.setDotNetHelper = (dotNetHelper) => {
 
 window.clearDotNetHelper = () => {
     try {
-        console.log("🧹 Czyszczenie dotNetHelper. Stary:", window.dotNetHelper);
+        console.log("🧹 Czyszczenie dotNetHelper.", "");
         window.dotNetHelper = null;
     } catch (error) {
         console.error("❌ Błąd w clearDotNetHelper:", error);

@@ -3497,7 +3497,7 @@
         constWlasciwosciOknaRobocza = null;
         shapesOld = null;
 
-         _logger.LogDebug($"📌 Przywrócono stare ustawienia GuidKolorWewnetrzny: {constWlasciwosciOkna.GuidKolorWewnetrzny}");
+        _logger.LogDebug($"📌 Przywrócono stare ustawienia GuidKolorWewnetrzny: {constWlasciwosciOkna.GuidKolorWewnetrzny}");
 
 
         _constWlasciwosciOkna = false;
@@ -3988,8 +3988,8 @@
                 * 0.90 = 10% marginesu.
                  */
 
-                double scaleX =
-                    CanvasWidth / shapesWidth;
+                                double scaleX =
+                                    CanvasWidth / shapesWidth;
 
                 double scaleY =
                     CanvasHeight / shapesHeight;
@@ -5664,12 +5664,13 @@
                     if (shape is XCircleShape circle)
                     {
                         // ⭐ Okrąg: średnica = min(nowaSzer, nowaWys) – mieści się w oknie
+                        // shape.Szerokosc = nowaSzer;
+                        // shape.Wysokosc = nowaWys;
                         circle.Radius = Math.Min(nowaSzer, nowaWys) / 2;
-                        shape.Szerokosc = circle.Radius;
-                        shape.Wysokosc = circle.Radius;
+                 
                         continue;
                     }
-                    if (shape is not XRoundedTopRectangleShapeFixed roundedTopRectangle)
+                    else if (shape is not XRoundedTopRectangleShapeFixed roundedTopRectangle)
                     {
                         shape.Szerokosc = nowaSzer;
                         shape.Wysokosc = nowaWys;
