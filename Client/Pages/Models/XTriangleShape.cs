@@ -5,40 +5,39 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
 {
     public class XTriangleShape : IShapeDC
     {
-        // Pozycje bazowe trójkąta (nominalne)
-        public double BaseX1 { get; set; }
-        public double BaseY { get; set; }
-        public double BaseWidth { get; set; }
-        public double Height { get; set; }
+        // ---- Parametry bazowe (nominalne) ----
+        public double BaseX1 { get; set; }      // lewy koniec podstawy
+        public double BaseY { get; set; }       // Y podstawy
+        public double BaseWidth { get; set; }   // szerokość podstawy
+        public double Height { get; set; }      // wysokość (apex Y = BaseY - Height)
+
+        // ◆ NOWE: pozycja X wierzchołka (nominalna).
+        //   Domyślnie = środek podstawy, ale można ją przesuwać.
+        public double ApexX { get; set; }
+
         public string NazwaObj { get; set; } = "Trójkąt";
 
-        // Skala CANVAS (px per nominal unit)
         private double _scaleFactor = 1.0;
 
-        // Właściwości interfejsu
         public double Szerokosc { get; set; }
         public double Wysokosc { get; set; }
 
-        // ◆ NominalPoints = punkty w jednostkach logicznych (mm) — źródło prawdy geometrycznej
         public List<XPoint> NominalPoints { get; set; } = new();
-
-        // ◆ Points = punkty przeskalowane, służą do rysowania (canvas)
         public List<XPoint> Points { get; set; } = new();
 
+        // Orientation zostawiamy jako "preset" — ustawia ApexX przy tworzeniu,
+        // ale potem ApexX można swobodnie zmieniać.
         private TriangleOrientation _orientation = TriangleOrientation.Normal;
 
         public string ID { get; set; } = Guid.NewGuid().ToString();
-
         public List<ContourSegment> ContourSegments => GetContourSegments();
-
         public string? KsztaltModelu { get; set; } = "XTriangleShape";
 
         // ---------------------------------------------------------
-        // Konstruktor
-        // startX,startY,endX,endY traktujemy jako nominalne współrzędne
-        // scaleFactor to początkowa skala canvas (np. 1.0)
-        // ---------------------------------------------------------
-        public XTriangleShape(double startX, double startY, double endX, double endY, double scaleFactor = 1.0, TriangleOrientation orientation = TriangleOrientation.Normal)
+        public XTriangleShape(
+            double startX, double startY, double endX, double endY,
+            double scaleFactor = 1.0,
+            TriangleOrientation orientation = TriangleOrientation.Normal)
         {
             BaseX1 = Math.Min(startX, endX);
             BaseY = Math.Max(startY, endY);
@@ -46,6 +45,14 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
             Height = Math.Abs(startY - endY);
             _scaleFactor = scaleFactor;
             _orientation = orientation;
+
+            // ◆ Ustaw ApexX wg orientacji (preset), potem można go zmieniać
+            ApexX = orientation switch
+            {
+                TriangleOrientation.Left => BaseX1,
+                TriangleOrientation.Right => BaseX1 + BaseWidth,
+                _ => BaseX1 + BaseWidth / 2.0
+            };
 
             NominalPoints = GeneratePoints();
             ApplyScaleToPoints();
@@ -55,62 +62,24 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         }
 
         // ---------------------------------------------------------
-        // Generujemy punkty na podstawie parametrów bazowych (nominal)
-        // Zwraca listę punktów nominalnych (bez skali)GetPoints
+        // Generuje punkty nominalne w ustalonej kolejności: [apex, right, left]
+        // Apex używa ApexX — nie jest już wymuszany na środku.
         // ---------------------------------------------------------
         private List<XPoint> GeneratePoints()
         {
-            double apexX, apexY, leftX, rightX, baseY;
+            double apexX = ApexX;
+            double apexY = BaseY - Height;
+            double leftX = BaseX1;
+            double rightX = BaseX1 + BaseWidth;
 
-            baseY = BaseY;
-
-            switch (_orientation)
+            return new List<XPoint>
             {
-                case TriangleOrientation.Normal:
-                    apexX = BaseX1 + BaseWidth / 2.0;
-                    apexY = BaseY - Height;
-                    leftX = BaseX1;
-                    rightX = BaseX1 + BaseWidth;
-                    return new List<XPoint>
-            {
-                new XPoint(apexX, apexY), // apex
-                new XPoint(rightX, baseY), // prawy dolny
-                new XPoint(leftX, baseY)   // lewy dolny
+                new XPoint(apexX, apexY),   // [0] apex
+                new XPoint(rightX, BaseY),  // [1] prawy dolny
+                new XPoint(leftX, BaseY)    // [2] lewy dolny
             };
-
-                case TriangleOrientation.Left:
-                    apexX = BaseX1;
-                    apexY = BaseY - Height;
-                    leftX = BaseX1;
-                    rightX = BaseX1 + BaseWidth;
-                    return new List<XPoint>
-            {
-                new XPoint(rightX, baseY), // dolny prawy
-                new XPoint(leftX, baseY), // dolny lewy
-                new XPoint(apexX, apexY), // apex lewy
-            };
-
-                case TriangleOrientation.Right:
-                    apexX = BaseX1 + BaseWidth;
-                    apexY = BaseY - Height;
-                    leftX = BaseX1;
-                    rightX = BaseX1 + BaseWidth;
-                    return new List<XPoint>
-            {
-                new XPoint(apexX, apexY), // apex prawy
-                new XPoint(rightX, baseY), // dolny prawy
-                new XPoint(leftX, baseY)   // dolny lewy
-            };
-
-                default:
-                    return new List<XPoint>();
-            }
         }
 
-
-        // ---------------------------------------------------------
-        // Zastosuj aktualną skalę canvas do nominalPoints -> Points
-        // ---------------------------------------------------------
         private void ApplyScaleToPoints()
         {
             Points = NominalPoints
@@ -119,40 +88,49 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         }
 
         // ---------------------------------------------------------
-        // Aktualizacja punktów (przychodzące newPoints traktujemy jako CANVAS points lub NOMINAL?
-        // W tej implementacji używamy ich jako NOMINAL (jeżeli chcesz przyjmować canvasowe, trzeba przeskalować)
+        // Aktualizacja punktów (nominalnych).
+        // WAŻNE: nie wymuszamy już apexa na środku — zapisujemy jego X.
         // ---------------------------------------------------------
         public void UpdatePoints(List<XPoint> newPoints)
         {
             if (newPoints == null || newPoints.Count != 3)
                 return;
 
-            // Zakładamy, że newPoints są nominalnymi współrzędnymi (bez skali).
-            // Jeśli twoje UI/drag zwraca canvasowe punkty, musisz je wcześniej przeskalować odwrotnie: /_scaleFactor
-
-            // Skopiuj do nominalnych
-            NominalPoints = newPoints.Select(p => p.Clone()).ToList();
-
-            // Odzyskaj bazowe parametry (BaseX1, BaseWidth, BaseY, Height) z nominalnych
-            var apex = NominalPoints[0];
-            var rightBase = NominalPoints[1];
-            var leftBase = NominalPoints[2];
+            // Zakładamy, że newPoints są w kolejności [apex, right, left]
+            // (tak jak zwraca GetPoints()/GetNominalPoints()).
+            // Jeśli UI może podać inną kolejność — trzeba by dopasować po roli.
+            var apex = newPoints[0];
+            var rightBase = newPoints[1];
+            var leftBase = newPoints[2];
 
             BaseX1 = Math.Min(leftBase.X, rightBase.X);
             BaseY = Math.Max(leftBase.Y, rightBase.Y);
-
-            // ensure base X ordering
             BaseWidth = Math.Abs(rightBase.X - leftBase.X);
             Height = Math.Abs(apex.Y - BaseY);
 
-            // aktualizacja wymiarów nominalnych
+            // ◆ KLUCZ: zapisz rzeczywiste X wierzchołka
+            ApexX = apex.X;
+
             Szerokosc = BaseWidth;
             Wysokosc = Height;
 
-            // odbuduj nominalne punkty w spójnej kolejności (apex, right, left)
             NominalPoints = GeneratePoints();
+            ApplyScaleToPoints();
+        }
 
-            // przelicz canvasowe punkty
+        // ---------------------------------------------------------
+        // Wygodna metoda do przesuwania samego wierzchołka (nominalnie)
+        // ---------------------------------------------------------
+        public void SetApexPosition(double nominalX, double nominalY)
+        {
+            ApexX = nominalX;
+            // Y wierzchołka = BaseY - Height; jeśli chcesz też zmieniać wysokość:
+            Height = Math.Abs(BaseY - nominalY);
+
+            Szerokosc = BaseWidth;
+            Wysokosc = Height;
+
+            NominalPoints = GeneratePoints();
             ApplyScaleToPoints();
         }
 
@@ -165,33 +143,27 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
                 BaseX1 + BaseWidth,
                 BaseY,
                 _scaleFactor,
-                _orientation   // ← KLUCZ
-            );
+                _orientation);
 
             clone.ID = this.ID;
+            clone.ApexX = this.ApexX;   // ◆ zachowaj przesunięcie wierzchołka
 
-            // Zachowujemy też dokładne punkty nominalne (gdyby były modyfikowane ręcznie)
             clone.NominalPoints = this.NominalPoints.Select(p => p.Clone()).ToList();
-
             clone.BaseX1 = this.BaseX1;
             clone.BaseY = this.BaseY;
-            clone.BaseWidth = this.BaseWidth;   
+            clone.BaseWidth = this.BaseWidth;
             clone.Height = this.Height;
-
             clone.Szerokosc = this.Szerokosc;
             clone.Wysokosc = this.Wysokosc;
             clone.KsztaltModelu = this.KsztaltModelu;
             clone.Points = this.Points?.Select(p => new XPoint(p.X, p.Y)).ToList() ?? new();
 
             clone.ApplyScaleToPoints();
-
             return clone;
         }
 
-        // ---------------------------------------------------------
         public async Task Draw(Canvas2DContext ctx)
         {
-            // Rysujemy na podstawie Points (canvasowe)
             if (Points == null || Points.Count < 3) return;
 
             var apex = Points[0];
@@ -210,38 +182,48 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
         }
 
         // ---------------------------------------------------------
-        // Editable properties - operują na wartościach nominalnych
-        // Po zmianie property wywołujemy GeneratePoints() i ApplyScaleToPoints()
+        // Edytowalne właściwości — dodajemy ApexX
         // ---------------------------------------------------------
         public List<EditableProperty> GetEditableProperties() => new()
         {
-            new EditableProperty("Lewa podstawa X: ", () => BaseX1, v => { BaseX1 = v; NominalPoints = GeneratePoints(); ApplyScaleToPoints(); Szerokosc = BaseWidth; Wysokosc = Height; }, NazwaObj, false, false, false, true, true),
-            new EditableProperty("Pozycja Y podstawy: ", () => BaseY, v => { BaseY = v; NominalPoints = GeneratePoints(); ApplyScaleToPoints(); Szerokosc = BaseWidth; Wysokosc = Height; }, NazwaObj, false, false, false, true, true),
-            new EditableProperty("Szerokość podstawy: ", () => BaseWidth, v => { BaseWidth = v; NominalPoints = GeneratePoints(); ApplyScaleToPoints(); Szerokosc = BaseWidth; Wysokosc = Height; }, NazwaObj, false, false, false, false, true),
-            new EditableProperty("Wysokość: ", () => Height, v => { Height = v; NominalPoints = GeneratePoints(); ApplyScaleToPoints(); Szerokosc = BaseWidth; Wysokosc = Height; }, NazwaObj, false, false, false, false, true)
+            new EditableProperty("Lewa podstawa X: ", () => BaseX1,
+                v => { BaseX1 = v; NominalPoints = GeneratePoints(); ApplyScaleToPoints(); Szerokosc = BaseWidth; Wysokosc = Height; },
+                NazwaObj, false, false, false, true, true),
+
+            new EditableProperty("Pozycja Y podstawy: ", () => BaseY,
+                v => { BaseY = v; NominalPoints = GeneratePoints(); ApplyScaleToPoints(); Szerokosc = BaseWidth; Wysokosc = Height; },
+                NazwaObj, false, false, false, true, true),
+
+            new EditableProperty("Szerokość podstawy: ", () => BaseWidth,
+                v => { BaseWidth = v; NominalPoints = GeneratePoints(); ApplyScaleToPoints(); Szerokosc = BaseWidth; Wysokosc = Height; },
+                NazwaObj, false, false, false, false, true),
+
+            new EditableProperty("Wysokość: ", () => Height,
+                v => { Height = v; NominalPoints = GeneratePoints(); ApplyScaleToPoints(); Szerokosc = BaseWidth; Wysokosc = Height; },
+                NazwaObj, false, false, false, false, true),
+
+            // ◆ NOWE: pozycja X wierzchołka
+            new EditableProperty("Wierzchołek X: ", () => ApexX,
+                v => { ApexX = v; NominalPoints = GeneratePoints(); ApplyScaleToPoints(); },
+                NazwaObj, false, false, false, false, true)
         };
 
         // ---------------------------------------------------------
-        // Scale operuje na NOMINALNYCH parametrach (zmienia geometrię) lub
-        // można implementować jako jedynie zmiana _scaleFactor by zoomować.
-        // Tutaj zrobimy: Scale(factor) — traktujemy jako ZOOM = zmiana _scaleFactor
-        // jeśli chcesz zmienić wymiary geometryczne, zmieniaj BaseWidth/Height i wywołaj GeneratePoints.
-        // ---------------------------------------------------------
         public void Scale(double factor)
         {
-            // jeśli factor jest skalą canvas (zoom), to ustaw _scaleFactor i przelicz Points
             _scaleFactor = factor;
             ApplyScaleToPoints();
         }
 
-        // Alternatywna signature jeżeli byłaby w interfejsie: Scale(scaleX, scaleY)
         public void Scale(double scaleX, double scaleY)
         {
-            // jeżeli chcesz zmieniać nominalne rozmiary:
             BaseWidth *= scaleX;
             Height *= scaleY;
 
-            // zaktualizuj nominalne punkty i canvas points
+            // ◆ przy skalowaniu poziomym przesuń też apex proporcjonalnie
+            //   (inaczej wierzchołek „ucieka” poza podstawę)
+            ApexX = BaseX1 + (ApexX - BaseX1) * scaleX;
+
             NominalPoints = GeneratePoints();
             ApplyScaleToPoints();
 
@@ -249,18 +231,16 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
             Wysokosc = Height;
         }
 
-        // ---------------------------------------------------------
         public void Move(double offsetX, double offsetY)
         {
             BaseX1 += offsetX;
             BaseY += offsetY;
+            ApexX += offsetX;   // ◆ przesuń też wierzchołek
 
-            // zaktualizuj nominalne i canvasowe punkty
             NominalPoints = GeneratePoints();
             ApplyScaleToPoints();
         }
 
-        // ---------------------------------------------------------
         public BoundingBox GetBoundingBox()
         {
             var pts = Points != null && Points.Count > 0 ? Points : NominalPoints;
@@ -275,10 +255,8 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
             return new BoundingBox(minX, minY, maxX - minX, maxY - minY, NazwaObj);
         }
 
-        // ---------------------------------------------------------
         public List<XPoint> GetVertices() => NominalPoints.Select(p => p.Clone()).ToList();
 
-        // ---------------------------------------------------------
         public List<(XPoint Start, XPoint End)> GetEdges()
         {
             var v = NominalPoints;
@@ -290,10 +268,8 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
             };
         }
 
-        // ---------------------------------------------------------
         public void Transform(double scale, double offsetX, double offsetY)
         {
-            // transform jako zmiana skali canvas i przesunięcie
             Scale(scale);
             Move(offsetX, offsetY);
         }
@@ -309,51 +285,35 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
             Transform(scaleX, scaleY, offsetX, offsetY);
         }
 
-        // ---------------------------------------------------------
-        // Nowe metody zgodne z IShapeDC
-        // ---------------------------------------------------------
         public List<XPoint> GetPoints() => Points.Select(p => p.Clone()).ToList();
-
         public List<XPoint> GetNominalPoints() => NominalPoints.Select(p => p.Clone()).ToList();
 
         public enum TriangleOrientation
         {
-            Normal,   // standardowy: apex górny, podstawa u dołu
-            Left,     // trójkąt skierowany w lewo
-            Right     // trójkąt skierowany w prawo
+            Normal,
+            Left,
+            Right
         }
 
         public List<ContourSegment> GetContourSegments()
         {
             var segments = new List<ContourSegment>();
-
             var pts = NominalPoints;
-
-            if (pts == null || pts.Count < 3)
-                return segments;
+            if (pts == null || pts.Count < 3) return segments;
 
             for (int i = 0; i < pts.Count; i++)
             {
                 var start = pts[i];
                 var end = pts[(i + 1) % pts.Count];
-
                 segments.Add(new ContourSegment(start.Clone(), end.Clone()));
             }
-
             return segments;
         }
 
         private XPoint CalculateCentroid(List<XPoint> pts)
         {
-            double cx = 0;
-            double cy = 0;
-
-            foreach (var p in pts)
-            {
-                cx += p.X;
-                cy += p.Y;
-            }
-
+            double cx = 0, cy = 0;
+            foreach (var p in pts) { cx += p.X; cy += p.Y; }
             return new XPoint(cx / pts.Count, cy / pts.Count);
         }
     }

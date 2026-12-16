@@ -1377,9 +1377,9 @@ namespace GEORGE.Client.Pages.Okna
             wierzcholki = RotateContourSegments(wierzcholki, Corner.BottomLeft, clockwise: true);
 
             var wierzcholkiZLukami = Build4SegmentContour(
-                wierzcholki, outerContourSegment, innerContourSegment,
-                i + 1, StronaElementu, wierzcholki,
-                leftJoin, rightJoin, geo.AngleDegrees, geo.AngleNext, geo.AnglePrev);
+            wierzcholki, outerContourSegment, innerContourSegment,
+            i + 1, StronaElementu, wierzcholki,
+            leftJoin, rightJoin, geo.AngleDegrees, geo.AngleNext, geo.AnglePrev);
 
             return new WynikWierzcholkow
             {
@@ -1466,6 +1466,33 @@ namespace GEORGE.Client.Pages.Okna
             int wartoscY = (int)Math.Round(regionMaxY - regionMinY);
 
             float bazowaDlugosc = DlugoscElementu(wierzcholki);
+
+            _logger.LogDebug("========== KONTROLA PRZED ZAPISEM KSZTAŁTU ==========");
+
+            _logger.LogDebug(
+                $"Strona={StronaElementu}, Nr={i + 1}, " +
+                $"Wierzcholki={wierzcholki?.Count ?? 0}, " +
+                $"Segmenty={wierzcholkiZLukami?.Count ?? 0}");
+
+            for (int p = 0; p < (wierzcholki?.Count ?? 0); p++)
+            {
+                _logger.LogDebug(
+                    $"W[{p}] = ({wierzcholki[p].X:F3}; {wierzcholki[p].Y:F3})");
+            }
+
+            for (int s = 0; s < (wierzcholkiZLukami?.Count ?? 0); s++)
+            {
+                var seg = wierzcholkiZLukami[s];
+
+                _logger.LogDebug(
+                    $"S[{s}] {seg.Type}: {seg.Start} -> {seg.End}" +
+                    (seg.Center.HasValue
+                        ? $" | Środek={seg.Center.Value}, R={seg.Radius:F3}, CCW={seg.CounterClockwise}"
+                        : ""));
+            }
+
+            _logger.LogDebug(
+                "========== KONIEC KONTROLI PRZED ZAPISEM ==========");
 
             ElementyRamyRysowane.Add(new KsztaltElementu
             {
@@ -3774,10 +3801,14 @@ namespace GEORGE.Client.Pages.Okna
         /// (np. skrzydło przycięte słupkiem) – wtedy łuk jest przycinany.
         /// Jeśli nie znajdzie ścieżki, zwraca pojedynczy segment liniowy start->end.
         /// </summary>
+
         private List<ContourSegment> BuildSegmentsBetweenPoints(
-            XPoint start, XPoint end, List<ContourSegment> contourToSearch)
+            XPoint start,
+            XPoint end,
+            List<ContourSegment> contourToSearch)
         {
-            const double tolerance = 5;
+            const double tolerance = 5.0;
+
             var result = new List<ContourSegment>();
 
             if (contourToSearch == null || contourToSearch.Count == 0)
@@ -3786,71 +3817,115 @@ namespace GEORGE.Client.Pages.Okna
                 return result;
             }
 
-            // 0. Szybki przypadek: jeśli start i end to ten sam punkt – nic nie rób
+            // 0. Start i koniec są praktycznie tym samym punktem.
             if (Distance(start, end) < tolerance)
                 return result;
 
-            // 1. Spróbuj znaleźć pojedynczy segment pokrywający całą ścieżkę (z przycięciem)
-            var single = FindSegmentCovering(contourToSearch, start, end, tolerance);
+            // 1. Sprawdź, czy jeden segment pokrywa całą ścieżkę.
+            var single = FindSegmentCovering(
+                contourToSearch,
+                start,
+                end,
+                tolerance);
+
             if (single != null)
             {
                 result.Add(single);
                 return result;
             }
 
-            // 2. Łańcuch segmentów: idź od 'start' do 'end'
+            // 2. Odtwarzanie ścieżki z kolejnych segmentów.
             var visited = new HashSet<ContourSegment>();
+
             var currentPoint = start;
-            var current = FindSegmentTouching(contourToSearch, currentPoint, tolerance, out bool reversed);
+
+            var current = FindSegmentTouching(
+                contourToSearch,
+                currentPoint,
+                tolerance,
+                out bool reversed);
 
             while (current != null && !visited.Contains(current))
             {
                 visited.Add(current);
 
-                // Ustal rzeczywisty kierunek segmentu (od currentPoint w stronę end)
-                XPoint segStart = reversed ? current.End : current.Start;
-                XPoint segEnd = reversed ? current.Start : current.End;
+                // Kierunek przejścia segmentu.
+                XPoint segStart = reversed
+                    ? current.End
+                    : current.Start;
 
-                // Czy 'end' leży na tym segmencie (na końcu lub w środku łuku)?
-                bool endIsOnThisSegment = IsPointOnSegment(current, end, tolerance);
+                XPoint segEnd = reversed
+                    ? current.Start
+                    : current.End;
 
-                XPoint segmentEndPoint = endIsOnThisSegment ? end : segEnd;
+                bool endIsOnThisSegment =
+                    IsPointOnSegment(current, end, tolerance);
 
-                // Odtwórz kierunek jak w BuildSegmentWithArc
+                XPoint segmentEndPoint = endIsOnThisSegment
+                    ? end
+                    : segEnd;
+
                 if (current.Center.HasValue)
                 {
-                    bool ccw = reversed ? !current.CounterClockwise : current.CounterClockwise;
+                    // Kierunek źródłowy łuku.
+                    // Przy przechodzeniu segmentu od końca do początku
+                    // kierunek musi zostać odwrócony.
+                    bool ccw = reversed
+                        ? !current.CounterClockwise
+                        : current.CounterClockwise;
 
-                    bool followsSourceDirection = IsPointOnAngularSweep(
-                        segmentEndPoint, segStart, segEnd, current.Center.Value,
-                        ccw, current.Radius, tolerance);
-
+                    // Zachowujemy kierunek wynikający z segmentu źródłowego.
+                    // Nie odwracamy go ponownie na podstawie testu kątowego.
                     result.Add(new ContourSegment(
-                        segStart, segmentEndPoint, current.Center, current.Radius,
-                        followsSourceDirection ? ccw : !ccw));
+                        segStart,
+                        segmentEndPoint,
+                        current.Center.Value,
+                        current.Radius,
+                        ccw));
+
+                    _logger.LogDebug(
+                        "[BuildSegmentsBetweenPoints] ŁUK: " +
+                        $"Start={segStart}, End={segmentEndPoint}, " +
+                        $"Center={current.Center.Value}, " +
+                        $"Radius={current.Radius:F3}, " +
+                        $"SourceCCW={current.CounterClockwise}, " +
+                        $"Reversed={reversed}, ResultCCW={ccw}");
                 }
                 else
                 {
-                    result.Add(new ContourSegment(segStart, segmentEndPoint));
+                    result.Add(new ContourSegment(
+                        segStart,
+                        segmentEndPoint));
                 }
 
-                // Czy dotarliśmy do 'end'?
-                if (endIsOnThisSegment || Distance(segmentEndPoint, end) < tolerance)
+                // Czy osiągnęliśmy koniec ścieżki?
+                if (endIsOnThisSegment ||
+                    Distance(segmentEndPoint, end) < tolerance)
+                {
                     return result;
+                }
 
-                // Idź dalej – od końca bieżącego segmentu
+                // Przejdź do kolejnego segmentu.
                 currentPoint = segEnd;
-                current = FindSegmentTouching(contourToSearch, currentPoint, tolerance, out reversed);
+
+                current = FindSegmentTouching(
+                    contourToSearch,
+                    currentPoint,
+                    tolerance,
+                    out reversed);
             }
 
-            // 3. Nie udało się dojść do 'end' – zwróć linię awaryjnie
-            _logger.LogDebug(
-                $"⚠️ BuildSegmentsBetweenPoints: nie znaleziono ścieżki {start}->{end}, " +
-                $"zwracam linię. Znaleziono {result.Count} segmentów.");
+            // 3. Nie udało się odtworzyć ścieżki.
+            _logger.LogWarning(
+                "[BuildSegmentsBetweenPoints] Nie znaleziono kompletnej ścieżki: " +
+                $"{start} -> {end}. Liczba znalezionych segmentów: {result.Count}");
+
             result.Clear();
             result.Add(new ContourSegment(start, end));
+
             return result;
         }
+
 
         /// <summary>
         /// Znajduje segment, którego Start LUB End jest w odległości < tolerance od 'point'.
@@ -3918,41 +3993,98 @@ namespace GEORGE.Client.Pages.Okna
         /// start->end, z ewentualnym przycięciem końców do punktów start/end.
         /// Zwraca null, jeśli nie ma takiego segmentu.
         /// </summary>
+
         private ContourSegment FindSegmentCovering(
-            List<ContourSegment> segments, XPoint start, XPoint end, double tolerance)
+            List<ContourSegment> segments,
+            XPoint start,
+            XPoint end,
+            double tolerance)
         {
+            if (segments == null || segments.Count == 0)
+                return null;
+
             foreach (var s in segments)
             {
                 bool startOnSeg = IsPointOnSegment(s, start, tolerance);
                 bool endOnSeg = IsPointOnSegment(s, end, tolerance);
 
-                if (startOnSeg && endOnSeg)
+                if (!startOnSeg || !endOnSeg)
+                    continue;
+
+                // Segment prosty – zachowujemy dotychczasowe działanie.
+                if (!s.Center.HasValue)
                 {
-                    // Kierunek: od start do end
-                    bool reversed = Distance(s.End, start) < tolerance;
-
-                    XPoint segStart = reversed ? s.End : s.Start;
-                    XPoint segEnd = reversed ? s.Start : s.End;
-
-                    if (s.Center.HasValue)
-                    {
-                        bool ccw = reversed ? !s.CounterClockwise : s.CounterClockwise;
-                        bool follows = IsPointOnAngularSweep(
-                            end, start, segEnd, s.Center.Value, ccw, s.Radius, tolerance);
-
-                        return new ContourSegment(
-                            start, end, s.Center, s.Radius,
-                            follows ? ccw : !ccw);
-                    }
-                    else
-                    {
-                        return new ContourSegment(start, end);
-                    }
+                    return new ContourSegment(start, end);
                 }
+
+                XPoint center = s.Center.Value;
+
+                double startAngle = Math.Atan2(
+                    s.Start.Y - center.Y,
+                    s.Start.X - center.X);
+
+                double endAngle = Math.Atan2(
+                    s.End.Y - center.Y,
+                    s.End.X - center.X);
+
+                double pointStartAngle = Math.Atan2(
+                    start.Y - center.Y,
+                    start.X - center.X);
+
+                double pointEndAngle = Math.Atan2(
+                    end.Y - center.Y,
+                    end.X - center.X);
+
+                // Całkowity zakres źródłowego łuku.
+                double sourceSweep = s.CounterClockwise
+                    ? PositiveAngleDelta(startAngle, endAngle)
+                    : PositiveAngleDelta(endAngle, startAngle);
+
+                // Położenie punktów na źródłowym łuku.
+                double startProgress = s.CounterClockwise
+                    ? PositiveAngleDelta(startAngle, pointStartAngle)
+                    : PositiveAngleDelta(pointStartAngle, startAngle);
+
+                double endProgress = s.CounterClockwise
+                    ? PositiveAngleDelta(startAngle, pointEndAngle)
+                    : PositiveAngleDelta(pointEndAngle, startAngle);
+
+                double angularTolerance = Math.Max(
+                    1e-9,
+                    tolerance / Math.Max(s.Radius, 1e-9));
+
+                // Czy przejście od start do end odbywa się
+                // zgodnie z kierunkiem źródłowego łuku?
+                bool forward =
+                    endProgress >= startProgress - angularTolerance &&
+                    endProgress <= sourceSweep + angularTolerance;
+
+                // Jeżeli nie, przechodzimy w przeciwnym kierunku.
+                bool resultCCW = forward
+                    ? s.CounterClockwise
+                    : !s.CounterClockwise;
+
+                _logger.LogDebug(
+                    "[FindSegmentCovering] ŁUK: " +
+                    $"Start={start}, End={end}, " +
+                    $"SourceStart={s.Start}, SourceEnd={s.End}, " +
+                    $"SourceCCW={s.CounterClockwise}, " +
+                    $"StartProgress={startProgress:F6}, " +
+                    $"EndProgress={endProgress:F6}, " +
+                    $"SourceSweep={sourceSweep:F6}, " +
+                    $"Forward={forward}, ResultCCW={resultCCW}");
+
+                return new ContourSegment(
+                    start,
+                    end,
+                    center,
+                    s.Radius,
+                    resultCCW);
             }
 
             return null;
         }
+
         private static List<ContourSegment> BuildLinearFourSegmentContour(IReadOnlyList<XPoint> vertices)
         {
             return new List<ContourSegment>
@@ -4012,82 +4144,103 @@ namespace GEORGE.Client.Pages.Okna
         // ============================================================
         // GetT1BevelPoint
         // ============================================================
-        private static XPoint GetT1BevelPoint(XPoint outerPoint, XPoint innerPoint,
-            ContourSegment innerSegment, List<ContourSegment> outerContour)
+
+        private static XPoint GetT1BevelPoint(
+            XPoint outerPoint,
+            XPoint innerPoint,
+            ContourSegment innerSegment,
+            List<ContourSegment> outerContour)
         {
-            if (innerSegment.Type == SegmentType.Arc && innerSegment.Center != null)
+            const double epsilon = 0.001;
+            const double maxIntersectionFactor = 2.0;
+
+            double tx = 0;
+            double ty = 0;
+
+            if (innerSegment.Type == SegmentType.Arc &&
+                innerSegment.Center.HasValue)
             {
                 double dx = innerPoint.X - innerSegment.Center.Value.X;
                 double dy = innerPoint.Y - innerSegment.Center.Value.Y;
+
                 double length = Math.Sqrt(dx * dx + dy * dy);
 
-                if (length > 0.001)
+                if (length <= epsilon)
+                    return outerPoint;
+
+                if (innerSegment.CounterClockwise)
                 {
-                    double tx, ty;
-                    if (innerSegment.CounterClockwise) { tx = -dy / length; ty = dx / length; }
-                    else { tx = dy / length; ty = -dx / length; }
-
-                    XPoint tangentPlus = new XPoint(innerPoint.X + tx * 100.0, innerPoint.Y + ty * 100.0);
-                    XPoint tangentMinus = new XPoint(innerPoint.X - tx * 100.0, innerPoint.Y - ty * 100.0);
-
-                    double distPlus = Distance(outerPoint, tangentPlus);
-                    double distMinus = Distance(outerPoint, tangentMinus);
-
-                    double finalTx = (distPlus < distMinus) ? tx : -tx;
-                    double finalTy = (distPlus < distMinus) ? ty : -ty;
-
-                    XPoint intersection = FindIntersectionWithContourT1i3(
-                        innerPoint,
-                        new XPoint(innerPoint.X + finalTx * 1000.0, innerPoint.Y + finalTy * 1000.0),
-                        outerContour);
-
-                    double distToIntersection = Distance(innerPoint, intersection);
-                    double distToOuter = Distance(innerPoint, outerPoint);
-
-                    if (distToIntersection > 1.0 && distToIntersection < distToOuter * 2.0)
-                        return intersection;
-
-                    double bevelLength = Math.Max(Distance(innerPoint, outerPoint) * 0.3, 10.0);
-                    return new XPoint(innerPoint.X + finalTx * bevelLength, innerPoint.Y + finalTy * bevelLength);
+                    tx = -dy / length;
+                    ty = dx / length;
+                }
+                else
+                {
+                    tx = dy / length;
+                    ty = -dx / length;
                 }
             }
             else if (innerSegment.Type == SegmentType.Line)
             {
                 double dx = innerSegment.End.X - innerSegment.Start.X;
                 double dy = innerSegment.End.Y - innerSegment.Start.Y;
+
                 double length = Math.Sqrt(dx * dx + dy * dy);
 
-                if (length > 0.001)
+                if (length <= epsilon)
+                    return outerPoint;
+
+                tx = dx / length;
+                ty = dy / length;
+            }
+            else
+            {
+                return outerPoint;
+            }
+
+            // Wybierz kierunek stycznej skierowany w stronę outerPoint.
+            double dot = (outerPoint.X - innerPoint.X) * tx +
+                         (outerPoint.Y - innerPoint.Y) * ty;
+
+            if (dot < 0)
+            {
+                tx = -tx;
+                ty = -ty;
+            }
+
+            double distanceToOuter = Distance(innerPoint, outerPoint);
+
+            if (distanceToOuter <= epsilon)
+                return outerPoint;
+
+            // Długość promienia musi być wystarczająca do przecięcia konturu.
+            double rayLength = Math.Max(distanceToOuter * 4.0, 1000.0);
+
+            XPoint rayEnd = new XPoint(
+                innerPoint.X + tx * rayLength,
+                innerPoint.Y + ty * rayLength);
+
+            // Akceptujemy wyłącznie rzeczywiste przecięcie.
+            if (TryFindIntersectionWithContourT1i3(
+                innerPoint,
+                rayEnd,
+                outerContour,
+                out XPoint intersection))
+            {
+                double intersectionDistance = Distance(innerPoint, intersection);
+
+                if (intersectionDistance > epsilon &&
+                    intersectionDistance < distanceToOuter * maxIntersectionFactor)
                 {
-                    double tx = dx / length;
-                    double ty = dy / length;
-
-                    XPoint forward = new XPoint(innerPoint.X + tx * 100.0, innerPoint.Y + ty * 100.0);
-                    XPoint backward = new XPoint(innerPoint.X - tx * 100.0, innerPoint.Y - ty * 100.0);
-
-                    double distForward = Distance(outerPoint, forward);
-                    double distBackward = Distance(outerPoint, backward);
-
-                    double finalTx = (distForward < distBackward) ? tx : -tx;
-                    double finalTy = (distForward < distBackward) ? ty : -ty;
-
-                    XPoint intersection = FindIntersectionWithContourT1i3(
-                        innerPoint,
-                        new XPoint(innerPoint.X + finalTx * 1000.0, innerPoint.Y + finalTy * 1000.0),
-                        outerContour);
-
-                    double distToIntersection = Distance(innerPoint, intersection);
-                    double distToOuter = Distance(innerPoint, outerPoint);
-
-                    if (distToIntersection > 1.0 && distToIntersection < distToOuter * 2.0)
-                        return intersection;
-
-                    double bevelLength = Math.Max(Distance(innerPoint, outerPoint) * 0.3, 10.0);
-                    return new XPoint(innerPoint.X + finalTx * bevelLength, innerPoint.Y + finalTy * bevelLength);
+                    return intersection;
                 }
             }
 
-            return new XPoint(outerPoint.X, outerPoint.Y + (innerPoint.Y - outerPoint.Y) * 0.5);
+            // Nie znaleziono przecięcia: bezpieczny punkt wewnątrz połączenia.
+            double bevelLength = Math.Max(distanceToOuter * 0.3, 10.0);
+
+            return new XPoint(
+                innerPoint.X + tx * bevelLength,
+                innerPoint.Y + ty * bevelLength);
         }
 
         // ============================================================
@@ -4369,7 +4522,41 @@ namespace GEORGE.Client.Pages.Okna
             return Math.Sqrt(dx * dx + dy * dy);
         }
 
+
         public List<ContourSegment> Build4SegmentContour(
+        List<XPoint> wierzcholki,
+        List<ContourSegment> outerContour,
+        List<ContourSegment> innerContour,
+        int numerElemntu,
+        string _stronaElementu,
+        List<XPoint> wierzcholkiLinieProste,
+        string leftJoin,
+        string rightJoin,
+        double angleDegrees,
+        double nextangleDegrees,
+        double prevangleDegrees)
+        {
+            var result = Build4SegmentContourCore(
+                wierzcholki,
+                outerContour,
+                innerContour,
+                numerElemntu,
+                _stronaElementu,
+                wierzcholkiLinieProste,
+                leftJoin,
+                rightJoin,
+                angleDegrees,
+                nextangleDegrees,
+                prevangleDegrees);
+
+            if (result == null || result.Count < 2)
+                return result ?? new List<ContourSegment>();
+
+            return MergeAdjacentArcs(result);
+        }
+
+
+        public List<ContourSegment> Build4SegmentContourCore(
         List<XPoint> wierzcholki,
         List<ContourSegment> outerContour,
         List<ContourSegment> innerContour,
@@ -4846,6 +5033,56 @@ namespace GEORGE.Client.Pages.Okna
                     outerContour != null && sourceIndex < outerContour.Count && outerContour.Count > 0 &&
                     rightJoin == "T1" && outerContour[(sourceIndex + 1) % outerContour.Count].Type == SegmentType.Arc;
 
+                // ============================================================
+                // PRZYPADEK: GÓRA – OBA KOŃCE T1
+                // ============================================================
+                if (_stronaElementu == "Góra" &&
+                    leftJoin == "T1" &&
+                    rightJoin == "T1")
+                {
+                    var resultT1T1 = new List<ContourSegment>();
+
+                    // Lewy i prawy punkt połączenia wyznaczamy niezależnie.
+                    XPoint leftBevel = GetT1BevelPoint(
+                        adjustedVertices[1],
+                        adjustedVertices[0],
+                        innerContour[previousIndex],
+                        outerContour);
+
+                    XPoint rightBevel = GetT1BevelPoint(
+                        adjustedVertices[2],
+                        adjustedVertices[3],
+                        innerContour[nextIndex],
+                        outerContour);
+
+                    // Lewy bok
+                    resultT1T1.Add(new ContourSegment(
+                        adjustedVertices[0],
+                        adjustedVertices[1]));
+
+                    // Lewy skos
+                    resultT1T1.Add(new ContourSegment(
+                        adjustedVertices[1],
+                        leftBevel));
+
+                    // Górna krawędź
+                    resultT1T1.Add(new ContourSegment(
+                        leftBevel,
+                        rightBevel));
+
+                    // Prawy skos
+                    resultT1T1.Add(new ContourSegment(
+                        rightBevel,
+                        adjustedVertices[2]));
+
+                    // Prawy bok
+                    resultT1T1.Add(new ContourSegment(
+                        adjustedVertices[2],
+                        adjustedVertices[3]));
+
+                    return resultT1T1;
+                }
+
                 if (t1AfterArc)
                 {
                     var outerArcSegment = outerContour[previousIndex];
@@ -4890,6 +5127,216 @@ namespace GEORGE.Client.Pages.Okna
                 return new List<ContourSegment>();
             }
         }
+
+
+        /// <summary>
+        /// Scala sąsiadujące łuki należące do tego samego okręgu.
+        /// Obsługuje dowolną liczbę kolejnych fragmentów: A0, A1, A2...
+        /// Uwzględnia również sąsiedztwo na końcu i początku zamkniętego konturu.
+        /// </summary>
+        private static List<ContourSegment> MergeAdjacentArcs(
+            List<ContourSegment> segments)
+        {
+            if (segments == null || segments.Count < 2)
+                return segments ?? new List<ContourSegment>();
+
+            const double pointTolerance = 0.1;
+            const double centerTolerance = 0.05;
+            const double radiusTolerance = 0.05;
+
+            var result = new List<ContourSegment>();
+
+            // ---------------------------------------------------------
+            // ETAP 1. Scalanie kolejnych łuków w normalnej kolejności.
+            // ---------------------------------------------------------
+
+            foreach (var current in segments)
+            {
+                if (current == null)
+                    continue;
+
+                if (result.Count > 0 &&
+                    TryMergeTwoArcs(
+                        result[result.Count - 1],
+                        current,
+                        pointTolerance,
+                        centerTolerance,
+                        radiusTolerance,
+                        out var merged))
+                {
+                    result[result.Count - 1] = merged;
+                }
+                else
+                {
+                    result.Add(current);
+                }
+            }
+
+            // ---------------------------------------------------------
+            // ETAP 2. Sprawdzenie połączenia ostatniego łuku
+            // z pierwszym łukiem zamkniętego konturu.
+            // ---------------------------------------------------------
+
+            while (result.Count > 1)
+            {
+                var first = result[0];
+                var last = result[result.Count - 1];
+
+                if (!TryMergeTwoArcs(
+                        last,
+                        first,
+                        pointTolerance,
+                        centerTolerance,
+                        radiusTolerance,
+                        out var merged))
+                {
+                    break;
+                }
+
+                result.RemoveAt(result.Count - 1);
+                result.RemoveAt(0);
+
+                result.Insert(0, merged);
+            }
+
+            return result;
+        }
+
+
+        /// <summary>
+        /// Próbuje połączyć dwa kolejne łuki w jeden.
+        /// Łuki muszą mieć wspólny środek, promień, kierunek
+        /// oraz stykające się końce.
+        /// </summary>
+        private static bool TryMergeTwoArcs(
+            ContourSegment first,
+            ContourSegment second,
+            double pointTolerance,
+            double centerTolerance,
+            double radiusTolerance,
+            out ContourSegment merged)
+        {
+            merged = null;
+
+            if (first == null || second == null)
+                return false;
+
+            // Oba segmenty muszą być łukami.
+            if (first.Type != SegmentType.Arc ||
+                second.Type != SegmentType.Arc)
+                return false;
+
+            if (!first.Center.HasValue ||
+                !second.Center.HasValue)
+                return false;
+
+            // Kierunek obrotu musi być taki sam.
+            if (first.CounterClockwise != second.CounterClockwise)
+                return false;
+
+            // Koniec pierwszego łuku musi stykać się
+            // z początkiem drugiego.
+            if (Distance(first.End, second.Start) > pointTolerance)
+                return false;
+
+            // Środki okręgów muszą być praktycznie identyczne.
+            if (Distance(first.Center.Value, second.Center.Value) >
+                centerTolerance)
+                return false;
+
+            // Promienie również muszą być zgodne.
+            if (Math.Abs(first.Radius - second.Radius) >
+                radiusTolerance)
+                return false;
+
+            double radius = first.Radius;
+
+            if (radius <= 0.000001)
+                return false;
+
+            // ---------------------------------------------------------
+            // Obliczenie kąta pierwszego łuku.
+            // ---------------------------------------------------------
+
+            double firstStartAngle = Math.Atan2(
+                first.Start.Y - first.Center.Value.Y,
+                first.Start.X - first.Center.Value.X);
+
+            double firstEndAngle = Math.Atan2(
+                first.End.Y - first.Center.Value.Y,
+                first.End.X - first.Center.Value.X);
+
+            // ---------------------------------------------------------
+            // Obliczenie kąta drugiego łuku.
+            // ---------------------------------------------------------
+
+            double secondStartAngle = Math.Atan2(
+                second.Start.Y - second.Center.Value.Y,
+                second.Start.X - second.Center.Value.X);
+
+            double secondEndAngle = Math.Atan2(
+                second.End.Y - second.Center.Value.Y,
+                second.End.X - second.Center.Value.X);
+
+            bool ccw = first.CounterClockwise;
+
+            double firstSweep = ccw
+                ? PositiveAngleDelta(firstStartAngle, firstEndAngle)
+                : PositiveAngleDelta(firstEndAngle, firstStartAngle);
+
+            double secondSweep = ccw
+                ? PositiveAngleDelta(secondStartAngle, secondEndAngle)
+                : PositiveAngleDelta(secondEndAngle, secondStartAngle);
+
+            double totalSweep = firstSweep + secondSweep;
+
+            // Nie łączymy fragmentów, jeżeli powstałby pełny okrąg
+            // lub łuk o kącie większym bądź równym 360 stopni.
+            const double fullCircleTolerance = 0.001;
+
+            if (totalSweep >= 2.0 * Math.PI - fullCircleTolerance)
+                return false;
+
+            // ---------------------------------------------------------
+            // Kontrola zgodności kierunku przejścia przez punkt styku.
+            // ---------------------------------------------------------
+
+            double joinAngle = Math.Atan2(
+                first.End.Y - first.Center.Value.Y,
+                first.End.X - first.Center.Value.X);
+
+            double joinAngleSecond = Math.Atan2(
+                second.Start.Y - second.Center.Value.Y,
+                second.Start.X - second.Center.Value.X);
+
+            double joinDifference = Math.Abs(
+                PositiveAngleDelta(joinAngle, joinAngleSecond));
+
+            joinDifference = Math.Min(
+                joinDifference,
+                2.0 * Math.PI - joinDifference);
+
+            double angularTolerance = Math.Max(
+                0.0001,
+                pointTolerance / radius);
+
+            if (joinDifference > angularTolerance)
+                return false;
+
+            // ---------------------------------------------------------
+            // Utworzenie jednego, połączonego łuku.
+            // ---------------------------------------------------------
+
+            merged = new ContourSegment(
+                first.Start,
+                second.End,
+                first.Center,
+                first.Radius,
+                first.CounterClockwise);
+
+            return true;
+        }
+
 
         private List<ContourSegment> GetSegmentsForSide(List<ContourSegment> contour, string strona)
         {
@@ -5041,6 +5488,71 @@ namespace GEORGE.Client.Pages.Okna
             }
 
             return closestIntersection;
+        }
+
+
+        private static bool TryFindIntersectionWithContourT1i3(
+            XPoint startPoint,
+            XPoint endPoint,
+            List<ContourSegment> contour,
+            out XPoint intersection)
+        {
+            intersection = default;
+
+            if (contour == null || contour.Count == 0)
+                return false;
+
+            double minDistance = double.MaxValue;
+            bool found = false;
+
+            foreach (var seg in contour)
+            {
+                if (seg.Type == SegmentType.Line)
+                {
+                    var candidate = GetLinesIntersectionNullableT1i3(
+                        startPoint,
+                        endPoint,
+                        seg.Start,
+                        seg.End);
+
+                    if (!candidate.HasValue)
+                        continue;
+
+                    double distance = Distance(startPoint, candidate.Value);
+
+                    if (distance <= 0.01 || distance >= minDistance)
+                        continue;
+
+                    minDistance = distance;
+                    intersection = candidate.Value;
+                    found = true;
+                }
+                else if (seg.Type == SegmentType.Arc && seg.Center.HasValue)
+                {
+                    var candidates = GetLineCircleIntersectionsT1i3(
+                        startPoint,
+                        endPoint,
+                        seg.Center.Value,
+                        seg.Radius);
+
+                    foreach (var candidate in candidates)
+                    {
+                        if (!IsPointOnArcT1i3(candidate, seg, 0.1))
+                            continue;
+
+                        double distance = Distance(startPoint, candidate);
+
+                        if (distance <= 0.01 || distance >= minDistance)
+                            continue;
+
+                        minDistance = distance;
+                        intersection = candidate;
+                        found = true;
+                    }
+                }
+            }
+
+            return found;
         }
 
         private static XPoint? GetLinesIntersectionNullableT1i3(XPoint a1, XPoint a2, XPoint b1, XPoint b2)

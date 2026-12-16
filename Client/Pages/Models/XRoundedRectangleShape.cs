@@ -245,7 +245,7 @@ namespace GEORGE.Client.Pages.Models
                 double maxR = Math.Min(Width, Height) / 2;
                 Radius = Math.Min(v, maxR);
                 Points = GeneratePoints();
-            }, NazwaObj),
+            }, NazwaObj, false, false, false, false, true),
             new("Podział na elementy: ", () => IloscElementowLuki, v => IloscElementowLuki = (int)v, NazwaObj),
         };
 
