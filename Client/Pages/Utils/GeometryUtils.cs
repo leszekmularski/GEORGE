@@ -3139,105 +3139,117 @@ namespace GEORGE.Client.Pages.Utils
         /// <summary>
         /// Sprawdza czy linia dzieląca faktycznie przecina region (a nie tylko leży na zewnątrz lub na krawędzi)
         /// </summary>
-        private static bool CzyLiniaDzieliRegion(ShapeRegion region, XLineShape line, double eps = 0.5)
+
+        private static bool CzyLiniaDzieliRegion(
+            ShapeRegion region,
+            XLineShape line,
+            double eps = 0.5)
         {
             if (region?.Kontur == null || region.Kontur.Count == 0)
                 return false;
 
-            // ⭐ Skaluj eps do rozmiaru regionu
-            if (region.Wierzcholki != null && region.Wierzcholki.Count > 0)
-            {
-                double minX = region.Wierzcholki.Min(p => p.X);
-                double maxX = region.Wierzcholki.Max(p => p.X);
-                double minY = region.Wierzcholki.Min(p => p.Y);
-                double maxY = region.Wierzcholki.Max(p => p.Y);
-                double rozmiar = Math.Max(maxX - minX, maxY - minY);
-                eps = Math.Max(eps, rozmiar * 0.005);
-            }
+            double dx = line.X2 - line.X1;
+            double dy = line.Y2 - line.Y1;
+            double lineLength = Math.Sqrt(dx * dx + dy * dy);
 
-            // ⭐ Przypadek specjalny: region jest linią (2 wierzchołki) – niezależnie od TypKsztaltu
-            if (region.Wierzcholki != null && region.Wierzcholki.Count == 2)
-            {
-                var p1 = region.Wierzcholki[0];
-                var p2 = region.Wierzcholki[1];
-
-                if (ObliczPrzeciecieOdcinkow(p1, p2, line, out var pt) &&
-                    CzyPunktWewnatrzOdcinka(pt, p1, p2))
-                {
-                    _logger.LogDebug($"   ✅ CzyLiniaDzieliRegion: TAK (linia) " +
-                                      $"przecięcie w ({pt.X:F1},{pt.Y:F1})");
-                    return true;
-                }
-
+            if (lineLength < eps)
                 return false;
-            }
 
-            // Standardowy przypadek: kontur zamknięty
             var intersections = new List<XPoint>();
 
             foreach (var seg in region.Kontur)
             {
+                List<XPoint> pts = new();
+
                 if (seg.Type == SegmentType.Line)
                 {
-                    var pts = IntersectLineLine(seg, line);
-                    intersections.AddRange(pts);
+                    pts = IntersectLineLine(seg, line);
                 }
                 else if (seg.Type == SegmentType.Arc && seg.Center.HasValue)
                 {
-                    var pts = IntersectLineCircle(line, seg.Center.Value, seg.Radius)
+                    pts = IntersectLineCircle(
+                            line,
+                            seg.Center.Value,
+                            seg.Radius)
                         .Where(p => IsPointOnArc(p, seg))
                         .ToList();
-                    intersections.AddRange(pts);
+                }
+
+                foreach (var p in pts)
+                {
+                    // Punkt musi leżeć na rzeczywistym odcinku podziału.
+                    if (!CzyPunktNaOdcinkuLinii(p, line, eps))
+                        continue;
+
+                    if (!intersections.Any(x => Distance(x, p) < eps))
+                        intersections.Add(p);
                 }
             }
 
-            // Deduplikacja
-            var uniqueIntersections = new List<XPoint>();
-            foreach (var p in intersections)
+            if (intersections.Count < 2)
             {
-                if (!uniqueIntersections.Any(u => Distance(u, p) < eps))
-                    uniqueIntersections.Add(p);
-            }
+                _logger.LogDebug(
+                    $"❌ Podział {region.Id}: tylko {intersections.Count} przecięć.");
 
-            if (uniqueIntersections.Count < 2)
-            {
-                _logger.LogDebug($"   ❌ CzyLiniaDzieliRegion: region {region.Id} – " +
-                                  $"{uniqueIntersections.Count} przecięć (<2) – FALSE");
                 return false;
             }
 
-            var ptsOnLine = uniqueIntersections
-                .Where(p => CzyPunktNaOdcinkuLinii(p, line, eps))
+            // Sortowanie wzdłuż rzeczywistego kierunku linii.
+            var ordered = intersections
+                .OrderBy(p =>
+                    ((p.X - line.X1) * dx + (p.Y - line.Y1) * dy)
+                    / (lineLength * lineLength))
                 .ToList();
 
-            if (ptsOnLine.Count < 2)
+            // Sprawdź odcinki pomiędzy kolejnymi przecięciami.
+            for (int i = 0; i < ordered.Count - 1; i++)
             {
-                _logger.LogDebug($"   ❌ CzyLiniaDzieliRegion: region {region.Id} – " +
-                                  $"{ptsOnLine.Count} punktów na odcinku linii (<2) – FALSE");
-                return false;
+                var a = ordered[i];
+                var b = ordered[i + 1];
+
+                if (Distance(a, b) < eps)
+                    continue;
+
+                var middle = new XPoint(
+                    (a.X + b.X) / 2.0,
+                    (a.Y + b.Y) / 2.0);
+
+                // Sprawdzenie po obu stronach linii.
+                double offset = Math.Max(0.01, eps * 0.1);
+
+                var normalX = -dy / lineLength;
+                var normalY = dx / lineLength;
+
+                var left = new XPoint(
+                    middle.X + normalX * offset,
+                    middle.Y + normalY * offset);
+
+                var right = new XPoint(
+                    middle.X - normalX * offset,
+                    middle.Y - normalY * offset);
+
+                bool insideLeft = CzyPunktWewnatrzRegionu(left, region);
+                bool insideRight = CzyPunktWewnatrzRegionu(right, region);
+
+                if (insideLeft && insideRight)
+                {
+                    _logger.LogDebug(
+                        $"✅ Linia dzieli region {region.Id}. " +
+                        $"Przecięcia={intersections.Count}, " +
+                        $"A=({a.X:F3},{a.Y:F3}), " +
+                        $"B=({b.X:F3},{b.Y:F3})");
+
+                    return true;
+                }
             }
 
-            // ⭐ Sprawdź kilka punktów wzdłuż linii – jeśli którykolwiek jest wewnątrz, linia dzieli
-            var punktyTestowe = new List<XPoint>
-            {
-                new XPoint(line.X1 + (line.X2 - line.X1) * 0.25, line.Y1 + (line.Y2 - line.Y1) * 0.25),
-                new XPoint(line.X1 + (line.X2 - line.X1) * 0.5,  line.Y1 + (line.Y2 - line.Y1) * 0.5),
-                new XPoint(line.X1 + (line.X2 - line.X1) * 0.75, line.Y1 + (line.Y2 - line.Y1) * 0.75),
-            };
+            _logger.LogDebug(
+                $"❌ Linia nie dzieli regionu {region.Id}. " +
+                $"Przecięcia={intersections.Count}");
 
-            bool jakikolwiekWewnatrz = punktyTestowe.Any(p => CzyPunktWewnatrzRegionu(p, region));
-
-            if (!jakikolwiekWewnatrz)
-            {
-                _logger.LogDebug($"   ❌ CzyLiniaDzieliRegion: region {region.Id} – " +
-                                  $"żaden z 3 punktów testowych nie jest wewnątrz – FALSE");
-                return false;
-            }
-
-            _logger.LogDebug($"   ✅ CzyLiniaDzieliRegion: region {region.Id} – TRUE " +
-                              $"({uniqueIntersections.Count} przecięć, {ptsOnLine.Count} na odcinku)");
-            return true;
+            return false;
         }
+
 
         /// <summary>
         /// Sprawdza czy punkt leży na odcinku linii (nie na przedłużeniu)

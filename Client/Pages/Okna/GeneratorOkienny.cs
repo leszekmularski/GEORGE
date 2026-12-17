@@ -221,7 +221,6 @@ namespace GEORGE.Client.Pages.Okna
                             else
                             {
 
-
                                 punktyZLukami = await CalculateOffsetPolygonKonturSkrzydloAll(
                                  konturBase,
                                  (float)offsety.OffsetLeft,
@@ -6680,11 +6679,22 @@ namespace GEORGE.Client.Pages.Okna
                         (seg.Start.Y + seg.End.Y) / 2.0);
 
                     bool isConvex;
+
                     if (isFullCircle)
+                    {
                         isConvex = true;
+                    }
                     else
-                        isConvex = DistanceSquared(arcMid, bboxCenter)
-                                 > DistanceSquared(chordMid, bboxCenter);
+                    {
+                        isConvex = CzyLukJestWypuklyWzgledemKonturu(
+                            seg,
+                            segments);
+                    }
+
+                    _logger.LogDebug(
+                        $"[OFFSET ARC] Convex={isConvex}, " +
+                        $"Center=({center.X:F2},{center.Y:F2}), " +
+                        $"Radius={seg.Radius:F2}, Offset={offsetValue:F2}");
 
                     string arcKey = $"{Math.Round(center.X, 3)}_{Math.Round(center.Y, 3)}_{Math.Round(seg.Radius, 3)}_{isConvex}";
 
@@ -6840,6 +6850,132 @@ namespace GEORGE.Client.Pages.Okna
             return result;
         }
 
+        private static bool CzyLukJestWypuklyWzgledemKonturu(
+    ContourSegment arc,
+    List<ContourSegment> kontur)
+        {
+            if (arc.Type != SegmentType.Arc || !arc.Center.HasValue)
+                return false;
+
+            var center = arc.Center.Value;
+
+            // Punkt znajdujący się w połowie łuku.
+            var mid = GetSegmentMidpoint(arc);
+
+            double dx = mid.X - center.X;
+            double dy = mid.Y - center.Y;
+
+            double length = Math.Sqrt(dx * dx + dy * dy);
+
+            if (length < 1e-9)
+                return false;
+
+            dx /= length;
+            dy /= length;
+
+            // Sprawdzamy niewielkie przesunięcie w stronę środka
+            // oraz w kierunku przeciwnym.
+            double delta = Math.Max(
+                0.1,
+                Math.Min(1.0, arc.Radius * 0.001));
+
+            var punktDoWnetrza = new XPoint(
+                mid.X - dx * delta,
+                mid.Y - dy * delta);
+
+            var punktNaZewnatrz = new XPoint(
+                mid.X + dx * delta,
+                mid.Y + dy * delta);
+
+            bool inside = CzyPunktWewnatrzKonturu(punktDoWnetrza, kontur);
+            bool outside = CzyPunktWewnatrzKonturu(punktNaZewnatrz, kontur);
+
+            // Jeżeli wnętrze znajduje się bliżej środka okręgu,
+            // łuk jest wypukły względem obszaru.
+            if (inside && !outside)
+                return true;
+
+            if (!inside && outside)
+                return false;
+
+            // W sytuacji niejednoznacznej zachowujemy
+            // dotychczasowe zachowanie jako zabezpieczenie.
+            return true;
+        }
+
+        private static bool CzyPunktWewnatrzKonturu(
+    XPoint p,
+    List<ContourSegment> kontur)
+        {
+            if (kontur == null || kontur.Count == 0)
+                return false;
+
+            var polygon = new List<XPoint>();
+
+            foreach (var seg in kontur)
+            {
+                polygon.Add(seg.Start);
+
+                if (seg.Type != SegmentType.Arc || !seg.Center.HasValue)
+                    continue;
+
+                var center = seg.Center.Value;
+
+                double startAngle = Math.Atan2(
+                    seg.Start.Y - center.Y,
+                    seg.Start.X - center.X);
+
+                double endAngle = Math.Atan2(
+                    seg.End.Y - center.Y,
+                    seg.End.X - center.X);
+
+                if (seg.CounterClockwise && endAngle < startAngle)
+                    endAngle += 2 * Math.PI;
+
+                if (!seg.CounterClockwise && endAngle > startAngle)
+                    endAngle -= 2 * Math.PI;
+
+                double sweep = endAngle - startAngle;
+
+                // Gęstsze próbkowanie dla dużych łuków.
+                int samples = Math.Max(
+                    8,
+                    (int)Math.Ceiling(Math.Abs(sweep) * 32));
+
+                for (int i = 1; i < samples; i++)
+                {
+                    double t = (double)i / samples;
+                    double angle = startAngle + sweep * t;
+
+                    polygon.Add(new XPoint(
+                        center.X + seg.Radius * Math.Cos(angle),
+                        center.Y + seg.Radius * Math.Sin(angle)));
+                }
+            }
+
+            bool inside = false;
+
+            for (int i = 0, j = polygon.Count - 1;
+                 i < polygon.Count;
+                 j = i++)
+            {
+                var a = polygon[i];
+                var b = polygon[j];
+
+                if ((a.Y > p.Y) != (b.Y > p.Y))
+                {
+                    double x = (b.X - a.X) *
+                               (p.Y - a.Y) /
+                               (b.Y - a.Y) + a.X;
+
+                    if (p.X < x)
+                        inside = !inside;
+                }
+            }
+
+            return inside;
+        }
+
         /// <summary>
         /// Normalizuje kontur do orientacji CCW (zgodnej z konwencją: wnętrze po lewej stronie).
         /// Dla łuków odwraca również kierunek (CounterClockwise), aby zachować spójność geometryczną.
@@ -6936,7 +7072,7 @@ namespace GEORGE.Client.Pages.Okna
         ///   • linia  → środek odcinka,
         ///   • łuk    → punkt na łuku w połowie zakresu kątowego (nie cięciwy).
         /// </summary>
-        private XPoint GetSegmentMidpoint(ContourSegment seg)
+        private static XPoint GetSegmentMidpoint(ContourSegment seg)
         {
             if (seg.Type == SegmentType.Arc && seg.Center.HasValue)
             {
