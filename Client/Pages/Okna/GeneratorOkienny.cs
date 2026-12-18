@@ -1,7 +1,9 @@
-﻿using GEORGE.Client.Pages.KonfiguratorOkien;
+﻿using DocumentFormat.OpenXml.Drawing;
+using GEORGE.Client.Pages.KonfiguratorOkien;
 using GEORGE.Client.Pages.Models;
 using GEORGE.Shared.Models;
 using GEORGE.Shared.ViewModels;
+using iText.StyledXmlParser.Jsoup.Safety;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.JSInterop;
 using System.Data;
@@ -44,6 +46,16 @@ namespace GEORGE.Client.Pages.Okna
         // ⭐ NOWE POLA – do stabilnego dopasowania po zmianie wymiarów
         public string? IdMaster { get; set; }
         public string? TypKsztaltu { get; set; }
+
+        public OffsetyRegionu? Offsety { get; set; }
+
+        public class OffsetyRegionu
+        {
+            public double OffsetLeft { get; set; }
+            public double OffsetRight { get; set; }
+            public double OffsetTop { get; set; }
+            public double OffsetBottom { get; set; }
+        }
 
         // Domyślnie "nic nie loguje" – nadpisywany przy starcie
         private static ILogger _logger = NullLogger.Instance;
@@ -196,6 +208,19 @@ namespace GEORGE.Client.Pages.Okna
                         punkty = PrzesunPunktyDoSrodka(punktyBase,
                             offsety.OffsetLeft, offsety.OffsetRight,
                             offsety.OffsetTop, offsety.OffsetBottom);
+
+                        Offsety = new OffsetyRegionu
+                        {
+                            OffsetLeft = offsety.OffsetLeft,
+                            OffsetRight = offsety.OffsetRight,
+                            OffsetTop = offsety.OffsetTop,
+                            OffsetBottom = offsety.OffsetBottom
+                        };
+
+                        _logger.LogDebug(
+                        $"   💾 Zapamiętano offsety z ListaKwadratow " +
+                        $"L={Offsety.OffsetLeft:F1} P={Offsety.OffsetRight:F1} " +
+                        $"G={Offsety.OffsetTop:F1} D={Offsety.OffsetBottom:F1}");
 
                         //punktyZLukami = PrzesunKonturDoSrodka(konturBase,
                         //    offsety.OffsetLeft, offsety.OffsetRight,
@@ -552,7 +577,7 @@ namespace GEORGE.Client.Pages.Okna
                 wewnetrznyKonturZLukami = przeskalowanePunktyZLukami;
                 konturWenetrznyPodRysunek = przeskalowanePunktyZLukamiPodRysynek;
                 wierzcholkiWenetrznePodRysunek = przeskalowanePunktyPodRysynek;
-
+        
                 // Console.Clear();
 
                 _logger.LogDebug($"📋 regionAdd.Count = {regionAdd?.Count ?? 0}");
@@ -5984,11 +6009,11 @@ namespace GEORGE.Client.Pages.Okna
         }
 
         public async Task<List<ContourSegment>> CalculateOffsetPolygonKonturTrojkat(
-     List<ContourSegment> segments,
-     float profileLeft,
-     float profileRight,
-     float profileTop,
-     float profileBottom)
+         List<ContourSegment> segments,
+         float profileLeft,
+         float profileRight,
+         float profileTop,
+         float profileBottom)
         {
             if (segments == null || segments.Count == 0)
                 return new List<ContourSegment>();
@@ -6851,8 +6876,8 @@ namespace GEORGE.Client.Pages.Okna
         }
 
         private static bool CzyLukJestWypuklyWzgledemKonturu(
-    ContourSegment arc,
-    List<ContourSegment> kontur)
+        ContourSegment arc,
+        List<ContourSegment> kontur)
         {
             if (arc.Type != SegmentType.Arc || !arc.Center.HasValue)
                 return false;
@@ -6904,8 +6929,8 @@ namespace GEORGE.Client.Pages.Okna
         }
 
         private static bool CzyPunktWewnatrzKonturu(
-    XPoint p,
-    List<ContourSegment> kontur)
+        XPoint p,
+        List<ContourSegment> kontur)
         {
             if (kontur == null || kontur.Count == 0)
                 return false;
@@ -7116,43 +7141,6 @@ namespace GEORGE.Client.Pages.Okna
             if (minD == dBottom) return "Dół";
             if (minD == dLeft) return "Lewa";
             return "Prawa";
-        }
-
-        /// <summary>
-        /// Wypukłość łuku względem obrysu okna:
-        ///   • wypukły  — punkt środkowy łuku leży NA krawędzi bbox (łuk „wystaje”)
-        ///   • wklęsły  — punkt środkowy łuku leży WEWNĄTRZ bbox (np. wnęka)
-        ///
-        /// Wypukły  → promień przy offsecie do środka MALEJE (`radius - offset`).
-        /// Wklęsły  → promień ROŚNIE (`radius + offset`).
-        /// </summary>
-        private bool IsArcConvex(
-            ContourSegment seg,
-            double minX, double maxX, double minY, double maxY,
-            double tolerance = 1.0)
-        {
-            if (seg.Type != SegmentType.Arc || !seg.Center.HasValue)
-                return true;
-
-            var c = seg.Center.Value;
-            double sa = Math.Atan2(seg.Start.Y - c.Y, seg.Start.X - c.X);
-            double ea = Math.Atan2(seg.End.Y - c.Y, seg.End.X - c.X);
-
-            double sweep = ea - sa;
-            if (seg.CounterClockwise) { while (sweep <= 0) sweep += 2 * Math.PI; }
-            else { while (sweep >= 0) sweep -= 2 * Math.PI; }
-
-            double midAng = sa + sweep / 2;
-            XPoint arcMid = new XPoint(
-                c.X + seg.Radius * Math.Cos(midAng),
-                c.Y + seg.Radius * Math.Sin(midAng));
-
-            bool onTop = Math.Abs(arcMid.Y - minY) < tolerance;
-            bool onBottom = Math.Abs(arcMid.Y - maxY) < tolerance;
-            bool onLeft = Math.Abs(arcMid.X - minX) < tolerance;
-            bool onRight = Math.Abs(arcMid.X - maxX) < tolerance;
-
-            return onTop || onBottom || onLeft || onRight;
         }
 
         // ============================================================

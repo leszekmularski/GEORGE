@@ -56,5 +56,6 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
                 $"{b1.NazwaObiektu}+{b2.NazwaObiektu}"
             );
         }
+
     }
 }

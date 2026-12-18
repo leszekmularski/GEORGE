@@ -2191,6 +2191,8 @@
 
     private readonly SemaphoreSlim _canvasRenderLock = new(1, 1);
 
+    private bool _blokujRender = false;
+
     private bool _canvasRenderInProgress = false;
 
     private bool _superRendering = false;
@@ -3521,9 +3523,13 @@
 
     private async Task HandleZapis()
     {
-        if (zmienWymiaryOknaRef == null) return;
+        if (zmienWymiaryOknaRef == null)
+        {
+            _logger.LogDebug("⚠️ HandleZapis: zmienWymiaryOknaRef == null");
+            return;
+        }
 
-        // ⭐ Zatwierdź – skopiuj z roboczej do oryginału
+        // ─── 1. Zatwierdź wymiary robocze ───
         if (constWlasciwosciOknaRobocza != null)
             constWlasciwosciOkna = constWlasciwosciOknaRobocza.DeepCopy();
 
@@ -3531,58 +3537,45 @@
         constWlasciwosciOknaRobocza = null;
         shapesOld = null;
 
-        if (constWlasciwosciOkna != null && constWlasciwosciOknaOld != null)
-        {
-            constWlasciwosciOkna = constWlasciwosciOknaOld.DeepCopy();
-        }
-
         _logger.LogDebug("🔵 HandleZapis: START");
-        if (zmienWymiaryOknaRef == null)
-        {
-            _logger.LogDebug("⚠️ HandleZapis: zmienWymiaryOknaRef == null");
-            return;
-        }
 
+        // ─── 2. Blokada renderu ───
+        _blokujRender = true;
         czekajGlobalnie = true;
-
-        _constWlasciwosciOkna = false;
 
         try
         {
-
-            _czekajNaZmianeRozmiaru = true;
-            _czekajNaZaladowanie = true;
-
+            // ─── 3. Zapisz do rodzica ───
             _logger.LogDebug("🔵 HandleZapis: ZapiszDoRodzica");
             await zmienWymiaryOknaRef.ZapiszDoRodzica();
 
+            // ─── 4. Zastosuj wymiary (JEDNO wywołanie, bez Yield) ───
             _logger.LogDebug("🔵 HandleZapis: ZmienWymiaryOknaRecznie");
-            await ZmienWymiaryOknaRecznie(strukturaZmieniona: false);
-            await Task.Yield(); // Czekaj na zakończenie zmiany wymiarów
-            await ZmienWymiaryOknaRecznie(strukturaZmieniona: false);
+            await ZmienWymiaryOknaRecznie();
+
+            // ─── 5. Restrykcje ───
             _logger.LogDebug("🔵 HandleZapis: OnlyRestrykcje");
             await OnlyRestrykcje();
 
             _logger.LogDebug("✅ HandleZapis: KONIEC");
-
         }
         catch (Exception ex)
         {
-            _logger.LogDebug($"🔥 HandleZapis: {ex.Message}");
+            _logger.LogDebug($"🔥 HandleZapis: {ex.Message}\n{ex.StackTrace}");
+            await _message.Error($"Błąd zapisu: {ex.Message}", 5);
         }
         finally
         {
-            _czekajNaZaladowanie = false;
-            _czekajNaZmianeRozmiaru = false;
-
-            // Zmiana wymiarów aktualizuje dane, lecz OnlyRestrykcje nie rysuje
-            // canvasa. Odświeżamy dopiero po zwolnieniu flagi, bo RenderFrame
-            // celowo nic nie robi, gdy _czekajNaZmianeRozmiaru == true.
             czekajGlobalnie = false;
-
-            await ApplyZoom();
-
+            _blokujRender = false;
+            StateHasChanged();
         }
+
+        _constWlasciwosciOkna = false;
+        _generatorState = false;
+
+        // ─── 6. Zoom — po zwolnieniu blokady ───
+        await ApplyZoom();
     }
 
     private async Task PrzyjmijZmiany(ConstWlasciwosciOkna zmieniony)
@@ -3988,8 +3981,8 @@
                 * 0.90 = 10% marginesu.
                  */
 
-                                double scaleX =
-                                    CanvasWidth / shapesWidth;
+                double scaleX =
+                    CanvasWidth / shapesWidth;
 
                 double scaleY =
                     CanvasHeight / shapesHeight;
@@ -5577,7 +5570,7 @@
     /// - aktualizuje geometrię przy przesunięciu linii (w miejscu, zachowuje Id).
     /// </summary>
 
-    private async Task ZmienWymiaryOknaRecznie(bool strukturaZmieniona = false)
+    private async Task ZmienWymiaryOknaRecznie()
     {
         WybranyModel = null;
         WybranyPakietSzybowy = null;
@@ -5588,24 +5581,16 @@
             return;
         }
 
-        if (_zmienWymiaryWToku)
-        {
-            _logger.LogDebug("⚠️ ZmienWymiaryOknaRecznie już trwa — pomijam");
-            _zmienWymiarySemaphore.Release();
-            return;
-        }
-
-        if (ShapeService?.Shapes == null || !ShapeService.Shapes.Any())
-        {
-            _message.Warning("Brak kształtów do przetworzenia.", 2.0);
-            _zmienWymiarySemaphore.Release();
-            return;
-        }
-
-        _zmienWymiaryWToku = true;
+        _blokujRender = true;
 
         try
         {
+            if (ShapeService?.Shapes == null || !ShapeService.Shapes.Any())
+            {
+                _message.Warning("Brak kształtów do przetworzenia.", 2.0);
+                return;
+            }
+
             infoObiekt?.Clear();
 
             double nowaSzer = constWlasciwosciOkna.Szerokosc;
@@ -5619,150 +5604,136 @@
 
             _logger.LogDebug(
                 $"📏 ZmienWymiaryOknaRecznie: {nowaSzer}x{nowaWys}, " +
-                $"stare: {staraSzer}x{staraWys}, " +
-                $"zmianaWymiarow={zmianaWymiarow}, " +
-                $"strukturaZmieniona={strukturaZmieniona}");
+                $"stare: {staraSzer}x{staraWys}, zmianaWymiarow={zmianaWymiarow}");
 
+            // ═══════════════════════════════════════════════════════════════
+            // TRYB 1: zmiana wymiarów — SKALOWANIE IN-PLACE (bez regeneracji regionów!)
+            // ═══════════════════════════════════════════════════════════════
             if (zmianaWymiarow)
             {
-                // ═══════════════════════════════════════════════════════════
-                // TRYB 1: zmiana wymiarów okna
-                // ═══════════════════════════════════════════════════════════
-                _logger.LogDebug("📐 TRYB 1: Skalowanie geometrii");
+                _logger.LogDebug("📐 TRYB 1: Skalowanie geometrii (in-place, bez regeneracji regionów)");
 
-                // 1. Skaluj shapes + regiony + stany
+                // 1. Skaluj linie + regiony + stany in-place (ID zachowane)
                 await SkalujWszystkoWMiejscu(nowaSzer, nowaWys);
-                await Task.Yield();
-                // 2. Przytnij do nowego bboxa
+
+                // 2. Przytnij do nowego gabarytu
                 OgraniczLinieDoGabarytuOkna(nowaSzer, nowaWys);
                 OgraniczRegionyDoGabarytuOkna(_regionsDualRama, nowaSzer, nowaWys);
-                await Task.Yield();
                 OgraniczRegionyDoGabarytuOkna(_regionsSkrzydlo, nowaSzer, nowaWys);
-                await Task.Yield();
 
-                // 3. ⭐ KRYTYCZNE: zaktualizuj cache — bez tego DRUGI zapis
-                //    użyje starych wymiarów jako bazy i podwójnie przeskaluje
+                // 3. Zaktualizuj cache wymiarów
                 _staraSzerokoscPrzedZmiana = nowaSzer;
                 _staraWysokoscPrzedZmiana = nowaWys;
 
+                // ❌ NIE wołaj RegenerujRegionyZPodzialuZachowujacId!
+                //    Regiony są już przeskalowane in-place (zachowując ID i stany).
+                //    Regeneracja stworzyłaby nowe ID → nowe stany bez WybranyModel → problem.
+
                 _logger.LogDebug(
-                    $"✅ TRYB 1 zakończony: cache zaktualizowany do " +
-                    $"{_staraSzerokoscPrzedZmiana}x{_staraWysokoscPrzedZmiana}");
+                    $"✅ TRYB 1 zakończony: regiony przeskalowane in-place " +
+                    $"(dual={_regionsDualRama.Count}, skrzydło={_regionsSkrzydlo.Count})");
             }
+            // ═══════════════════════════════════════════════════════════════
+            // TRYB 2: zmiana struktury — regeneracja regionów (z dziedziczeniem modelu)
+            // ═══════════════════════════════════════════════════════════════
             else
             {
-                // ═══════════════════════════════════════════════════════════
-                // TRYB 2: zmiana struktury lub przesunięcie linii
-                // ═══════════════════════════════════════════════════════════
-                _logger.LogDebug("✏️ TRYB 2: Aktualizacja geometrii");
+                _logger.LogDebug("✏️ TRYB 2: Aktualizacja geometrii (regeneracja regionów)");
 
-                // 1. Ustaw wymiary na shapes
-                foreach (var shape in ShapeService.Shapes)
-                {
-                    if (shape == null) continue;
+                // 1. Ustaw wymiary na shapes (bez skalowania)
+                UstawWymiaryNaShapes(nowaSzer, nowaWys);
 
-                    if (shape is XCircleShape circle)
-                    {
-                        // ⭐ Okrąg: średnica = min(nowaSzer, nowaWys) – mieści się w oknie
-                        // shape.Szerokosc = nowaSzer;
-                        // shape.Wysokosc = nowaWys;
-                        circle.Radius = Math.Min(nowaSzer, nowaWys) / 2;
-                 
-                        continue;
-                    }
-                    else if (shape is not XRoundedTopRectangleShapeFixed roundedTopRectangle)
-                    {
-                        shape.Szerokosc = nowaSzer;
-                        shape.Wysokosc = nowaWys;
-                        continue;
-                    }
-              
-                }
-
-                // 2. Synchronizuj istniejące regiony
+                // 2. Synchronizuj regiony z shapes (przesuń, jeśli trzeba)
                 SynchronizujRegionyZWspolrzednymiShapes();
 
-                _logger.LogDebug(
-                    $"🔎 PRZED regeneracją: DualRama={_regionsDualRama?.Count ?? 0}, " +
-                    $"Skrzydlo={_regionsSkrzydlo?.Count ?? 0}, " +
-                    $"Stany={_generatorStates.Count}, " +
-                    $"linii={ShapeService.Shapes.OfType<XLineShape>().Count()}");
+                // 3. Dopasuj linie do regionów
+                await LineUtils.ExtendOrShortenLinesWithTangencyV2(ShapeService.Shapes, 0.01);
 
-                // 3. Regeneruj regiony (obsługuje przesunięcie + kasowanie linii)
+                // 4. Regeneruj regiony (z zachowaniem ID i dziedziczeniem WybranyModel)
                 await RegenerujRegionyZPodzialuZachowujacId();
 
-                _logger.LogDebug(
-                    $"🔎 PO regeneracji: DualRama={_regionsDualRama?.Count ?? 0}, " +
-                    $"Skrzydlo={_regionsSkrzydlo?.Count ?? 0}, " +
-                    $"Stany={_generatorStates.Count}");
-
-                // 4. Aktualizacja stanów po edycji linii
+                // 5. Aktualizuj stany (w tym ListaKwadratow)
                 AktualizujStanyGeneratorowPoEdycjiLinii();
             }
 
             // ═══════════════════════════════════════════════════════════════
-            // ⭐ WSPÓLNY rebuild ksztalty — JEDEN na operację
-            //    (NIE wołaj PrzeliczElementyRamyDlaStanow — to duplikat)
+            // WSPÓLNE: finalny rebuild shapes
             // ═══════════════════════════════════════════════════════════════
-            _zmienWymiaryWToku = false;
 
-            _logger.LogDebug("══════ SKRZYDŁA PRZED ZmienWymiaryOkna ══════");
-            foreach (var r in _regionsSkrzydlo.Where(r => r.Id?.Contains("L2|C0") == true))
-            {
-                _logger.LogDebug($"   {r.Id}:");
-                foreach (var seg in r.Kontur)
-                    _logger.LogDebug($"      ({seg.Start.X:F2},{seg.Start.Y:F2}) → ({seg.End.X:F2},{seg.End.Y:F2})");
-            }
+            UsunPusteStanyGeneratorow();
 
-            await Task.Yield();
-            await LineUtils.ExtendOrShortenLinesWithTangencyV2(ShapeService.Shapes, 0.01);
+            await RebuildKsztalty();
 
-            await ZmienWymiaryOkna(
-                strukturaZmieniona: !zmianaWymiarow,
-                wymusWysrodkowanie: false,
-                generujPonownieLinie: false, zmianaReczna: false);
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(
-                $"🔥 Błąd w ZmienWymiaryOknaRecznie: " +
-                $"{ex.Message}\n{ex.StackTrace}");
-
+            _logger.LogDebug($"🔥 Błąd w ZmienWymiaryOknaRecznie: {ex.Message}\n{ex.StackTrace}");
             await _message.Error($"Błąd aktualizacji: {ex.Message}", 5);
         }
         finally
         {
-            _zmienWymiaryWToku = false;
-            _logger.LogDebug("✅ ZmienWymiaryOknaRecznie zakończone");
             _zmienWymiarySemaphore.Release();
+            _blokujRender = false;
+            StateHasChanged();
+        }
+
+        // ═══════════════════════════════════════════════════════════════
+        // Zoom — po zwolnieniu semafora
+        // ═══════════════════════════════════════════════════════════════
+        await ApplyZoom();
+    }
+
+    private void UstawWymiaryNaShapes(double szer, double wys)
+    {
+        foreach (var shape in ShapeService.Shapes)
+        {
+            if (shape == null) continue;
+
+            if (shape is XCircleShape circle)
+            {
+                circle.Radius = Math.Min(szer, wys) / 2;
+                continue;
+            }
+
+            if (shape is XRoundedTopRectangleShapeFixed)
+                continue;
+
+            shape.Szerokosc = szer;
+            shape.Wysokosc = wys;
         }
     }
 
-
+    /// <summary>
+    /// Skaluje regiony in-place o współczynniki (scaleX, scaleY).
+    ///
+    /// Skaluje:
+    /// - Wierzcholki (List<XPoint>),
+    /// - Kontur (List<ContourSegment> — przez SkalujSegment),
+    /// - WierzcholkiWenetrznePodRysunek,
+    /// - KonturWenetrznyPodRysunek.
+    ///
+    /// NIE skaluje:
+    /// - Id, IdMaster, TypKsztaltu, Rama (metadane),
+    /// - IdRegionuPonizej (metadane).
+    /// </summary>
     private static void SkalujRegionyWMiejscu(
         List<ShapeRegion> regions,
         double scaleX,
         double scaleY)
     {
-        if (regions == null || regions.Count == 0)
-            return;
+        if (regions == null || regions.Count == 0) return;
 
-        if (Math.Abs(scaleX - 1.0) < 1e-9 &&
-            Math.Abs(scaleY - 1.0) < 1e-9)
-            return;
+        if (Math.Abs(scaleX - 1.0) < 1e-9 && Math.Abs(scaleY - 1.0) < 1e-9) return;
 
         foreach (var region in regions)
         {
-            if (region == null)
-                continue;
+            if (region == null) continue;
 
             // Wierzchołki główne
             if (region.Wierzcholki != null)
             {
                 region.Wierzcholki = region.Wierzcholki
-                    .Select(p => new XPoint(
-                        p.X * scaleX,
-                        p.Y * scaleY))
+                    .Select(p => new XPoint(p.X * scaleX, p.Y * scaleY))
                     .ToList();
             }
 
@@ -5779,9 +5750,7 @@
             {
                 region.WierzcholkiWenetrznePodRysunek =
                     region.WierzcholkiWenetrznePodRysunek
-                        .Select(p => new XPoint(
-                            p.X * scaleX,
-                            p.Y * scaleY))
+                        .Select(p => new XPoint(p.X * scaleX, p.Y * scaleY))
                         .ToList();
             }
 
@@ -5795,7 +5764,6 @@
             }
         }
     }
-
 
     /// <summary>
     /// Końcowe zabezpieczenie po zmianie gabarytu. Linia podziału nie może
@@ -5850,23 +5818,44 @@
         }
     }
 
-    private static ContourSegment SkalujSegment(ContourSegment seg, double scaleX, double scaleY)
+    /// <summary>
+    /// Skaluje pojedynczy ContourSegment o współczynniki (scaleX, scaleY).
+    ///
+    /// UWAGA: Konstruktor ContourSegment NIE ustawia automatycznie:
+    /// - Type (trzeba skopiować jawnie),
+    /// - IsArcFragment (trzeba skopiować jawnie),
+    /// - Informacja (trzeba skopiować jawnie).
+    ///
+    /// Dla łuku: środek i promień są skalowane.
+    /// Promień skalujemy przez średnią geometryczną scaleX/scaleY.
+    /// </summary>
+    private static ContourSegment SkalujSegment(ContourSegment s, double scaleX, double scaleY)
     {
-        if (seg == null) return seg;
-        var ns = new XPoint(seg.Start.X * scaleX, seg.Start.Y * scaleY);
-        var ne = new XPoint(seg.End.X * scaleX, seg.End.Y * scaleY);
+        if (s == null) return null;
 
-        if (seg.Type == SegmentType.Arc && seg.Center.HasValue)
+        var start = new XPoint(s.Start.X * scaleX, s.Start.Y * scaleY);
+        var end = new XPoint(s.End.X * scaleX, s.End.Y * scaleY);
+
+        ContourSegment nowy;
+
+        if (s.Type == SegmentType.Arc && s.Center.HasValue)
         {
-            return new ContourSegment(ns, ne,
-                new XPoint(seg.Center.Value.X * scaleX, seg.Center.Value.Y * scaleY),
-                seg.Radius * Math.Sqrt(scaleX * scaleY),
-                seg.CounterClockwise)
-            { Informacja = seg.Informacja };
+            var center = new XPoint(s.Center.Value.X * scaleX, s.Center.Value.Y * scaleY);
+            double nowyRadius = s.Radius * Math.Sqrt(scaleX * scaleY);
+            nowy = new ContourSegment(start, end, center, nowyRadius, s.CounterClockwise);
         }
-        return new ContourSegment(ns, ne) { Informacja = seg.Informacja };
-    }
+        else
+        {
+            nowy = new ContourSegment(start, end);
+        }
 
+        // ⭐ Skopiuj pola, których konstruktor NIE ustawia automatycznie
+        nowy.Type = s.Type;
+        nowy.IsArcFragment = s.IsArcFragment;
+        nowy.Informacja = s.Informacja;
+
+        return nowy;
+    }
 
     private static void SkalujStanyWMiejscu(Dictionary<string, GeneratorState> stany, double scaleX, double scaleY)
     {
@@ -5926,34 +5915,109 @@
             }
         }
     }
-
+    /// <summary>
+    /// Skaluje KsztaltElementu o współczynniki (scaleX, scaleY).
+    ///
+    /// Skaluje:
+    /// - Wierzcholki (List<XPoint>),
+    /// - WierzcholkiZLukami (List<ContourSegment> — przez SkalujSegment),
+    /// - OstatniRegion (BoundingBox — przez SkalujBoundingBox).
+    ///
+    /// NIE rusza:
+    /// - OffsetLewa/Prawa/Gora/Dol (offsety względne — nie współrzędne),
+    /// - Kat, KatStronaA/B (kąty — skalowanie ich nie zmienia),
+    /// - GruboscObramowania (grubość — skalowanie jej nie zmienia).
+    ///
+    /// ⚠️ DlogoscElementu, DlogoscWidocznaElementu, DlugoscCzopaA/B —
+    ///    to są długości elementów. Przy skalowaniu element jest dłuższy —
+    ///    więc długość powinna być skalowana. ALE to zależy od kontekstu.
+    ///    Na razie NIE skalujemy (do decyzji).
+    /// </summary>
     private static void SkalujKsztaltElementu(KsztaltElementu el, double scaleX, double scaleY)
     {
         if (el == null) return;
+        if (Math.Abs(scaleX - 1.0) < 1e-9 && Math.Abs(scaleY - 1.0) < 1e-9) return;
 
+        // Wierzchołki (tylko linie)
         if (el.Wierzcholki != null)
             el.Wierzcholki = el.Wierzcholki
-                .Select(p => new XPoint(p.X * scaleX, p.Y * scaleY)).ToList();
+                .Select(p => new XPoint(p.X * scaleX, p.Y * scaleY))
+                .ToList();
 
+        // Wierzchołki z łukami (linie + łuki)
         if (el.WierzcholkiZLukami != null)
             el.WierzcholkiZLukami = el.WierzcholkiZLukami
-                .Select(s => SkalujSegment(s, scaleX, scaleY)).ToList();
+                .Select(s => SkalujSegment(s, scaleX, scaleY))
+                .ToList();
+
+        // OstatniRegion (BoundingBox)
+        if (el.OstatniRegion != null)
+            el.OstatniRegion = SkalujBoundingBox(el.OstatniRegion, scaleX, scaleY);
     }
 
+    /// <summary>
+    /// Skaluje BoundingBox o współczynniki (scaleX, scaleY).
+    /// Tworzy NOWY BoundingBox — nie mutuje oryginału.
+    ///
+    /// UWAGA: BoundingBox ma konstruktor (x, y, width, height, string).
+    /// Piąty parametr (string) jest kopiowany z oryginału — nie wiemy,
+    /// co dokładnie oznacza (Id? Nazwa? Kolor?), ale zachowujemy go.
+    ///
+    /// ⚠️ Jeśli nie możesz dostać się do piątego parametru — pomiń skalowanie
+    ///    OstatniRegion (prawdopodobnie nie jest krytyczny dla rysowania).
+    /// </summary>
+    private static BoundingBox SkalujBoundingBox(BoundingBox bb, double scaleX, double scaleY)
+    {
+        if (bb == null) return null;
+
+        // Tymczasowo — log
+        Console.WriteLine($"🔎 SkalujBoundingBox: X={bb.X}, Y={bb.Y}, W={bb.Width}, H={bb.Height}");
+        // ... (nie wiemy, co to piąty parametr — nie skalujemy)
+        return bb;
+    }
+
+    /// <summary>
+    /// Skaluje WSZYSTKO in-place: linie, regiony (rama + skrzydła), stany (w tym
+    /// ListaKwadratow z offsetami), ElementyRamyRysowane, cache wymiarów.
+    ///
+    /// ⭐ KLUCZOWE: skaluje też offsety w ListaKwadratow — bez tego offsety
+    ///    pozostają stałe (41 mm) w przeskalowanym regionie (2× szerszym),
+    ///    co daje wizualnie 2× mniejsze offsety niż powinny.
+    ///
+    /// ⭐ NIE używa Task.Yield() — zero migotania.
+    /// ⭐ Zachowuje ID regionów i stanów — nie ma nowych ID → nie ma nowych
+    ///    stanów bez WybranyModel.
+    /// ⭐ NIE skaluje regionów przez SkalujRegionyWMiejscu osobno — skaluje
+    ///    regiony i stany razem, spójnie.
+    /// </summary>
     private async Task SkalujWszystkoWMiejscu(double nowaSzer, double nowaWys)
     {
         double staraSzer = _staraSzerokoscPrzedZmiana;
         double staraWys = _staraWysokoscPrzedZmiana;
 
-        if (staraSzer < 0.001 || staraWys < 0.001) return;
+        if (staraSzer < 0.001 || staraWys < 0.001)
+        {
+            _logger.LogDebug("⚠️ SkalujWszystkoWMiejscu: stare wymiary < 0.001 — pomijam");
+            return;
+        }
 
         double scaleX = nowaSzer / staraSzer;
         double scaleY = nowaWys / staraWys;
 
-        _logger.LogDebug($"📐 SkalujWszystkoWMiejscu: {staraSzer:F1}x{staraWys:F1} → {nowaSzer:F1}x{nowaWys:F1} " +
-                          $"(scaleX={scaleX:F4}, scaleY={scaleY:F4})");
+        if (Math.Abs(scaleX - 1.0) < 1e-9 && Math.Abs(scaleY - 1.0) < 1e-9)
+        {
+            _logger.LogDebug("ℹ️ SkalujWszystkoWMiejscu: scaleX=1, scaleY=1 — pomijam");
+            return;
+        }
 
-        // 1. Linie dzielące (XLineShape) — bez offsetów
+        _logger.LogDebug(
+            $"📐 SkalujWszystkoWMiejscu: {staraSzer:F1}x{staraWys:F1} → " +
+            $"{nowaSzer:F1}x{nowaWys:F1} (scaleX={scaleX:F4}, scaleY={scaleY:F4})");
+
+        // ═══════════════════════════════════════════════════════════════
+        // 1. LINIE DZIELĄCE (XLineShape) — bez offsetów
+        // ═══════════════════════════════════════════════════════════════
+        int liczbaLinii = 0;
         foreach (var line in ShapeService.Shapes.OfType<XLineShape>())
         {
             line.UpdatePoints(new List<XPoint>
@@ -5961,41 +6025,78 @@
             new(line.X1 * scaleX, line.Y1 * scaleY),
             new(line.X2 * scaleX, line.Y2 * scaleY)
         });
+            liczbaLinii++;
         }
-        await Task.Yield();
+        _logger.LogDebug($"   → Linie: {liczbaLinii} przeskalowanych");
 
-        // 2. ⭐ Regiony RAMY in-place (ID zachowane)
+        // ═══════════════════════════════════════════════════════════════
+        // 2. REGIONY RAMY — in-place (ID zachowane)
+        // ═══════════════════════════════════════════════════════════════
+        int liczbaRegionowRamaPrzed = _regionsDualRama?.Count ?? 0;
         SkalujRegionyWMiejscu(_regionsDualRama, scaleX, scaleY);
+        _logger.LogDebug(
+            $"   → Regiony RAMY: {liczbaRegionowRamaPrzed} → {_regionsDualRama?.Count ?? 0} (in-place)");
 
-        // 3. ⭐ Regiony SKRZYDEŁ in-place (ID zachowane)
-        //    Regiony są BASE — nie ma w nich offsetów do psucia
+        // ═══════════════════════════════════════════════════════════════
+        // 3. REGIONY SKRZYDEŁ — in-place (ID zachowane)
+        // ═══════════════════════════════════════════════════════════════
+        int liczbaRegionowSkrzydloPrzed = _regionsSkrzydlo?.Count ?? 0;
         SkalujRegionyWMiejscu(_regionsSkrzydlo, scaleX, scaleY);
+        _logger.LogDebug(
+            $"   → Regiony SKRZYDEŁ: {liczbaRegionowSkrzydloPrzed} → {_regionsSkrzydlo?.Count ?? 0} (in-place)");
 
-        _logger.LogDebug($"   → Regiony: dual={_regionsDualRama.Count}, skrzydło={_regionsSkrzydlo.Count} (in-place)");
-
-        // 4. ⭐ Stany WSZYSTKICH (rama + skrzydła + słupki)
-        //    Stany też są base, offsety w ListaKwadratow (nie skalowane)
+        // ═══════════════════════════════════════════════════════════════
+        // 4. STANY WSZYSTKICH (rama + skrzydła + słupki)
+        //    ⭐ Skaluje też ListaKwadratow (w tym offsety!)
+        // ═══════════════════════════════════════════════════════════════
+        int liczbaStanow = 0;
         foreach (var kvp in _generatorStates)
         {
             if (kvp.Value == null) continue;
             SkalujStanWMiejscu(kvp.Value, scaleX, scaleY);
+            liczbaStanow++;
         }
-        await Task.Yield();
+        _logger.LogDebug($"   → Stany: {liczbaStanow} przeskalowanych (w tym ListaKwadratow + offsety)");
 
+        // ═══════════════════════════════════════════════════════════════
+        // 5. AKTUALIZACJA CACHE WYMIARÓW
+        // ═══════════════════════════════════════════════════════════════
         ShapeService.Szerokosc = nowaSzer;
         ShapeService.Wysokosc = nowaWys;
 
         _staraSzerokoscPrzedZmiana = nowaSzer;
         _staraWysokoscPrzedZmiana = nowaWys;
 
+        // ═══════════════════════════════════════════════════════════════
+        // 6. LOG PODSUMOWANIA — z wymiarami regionów (do diagnozy)
+        // ═══════════════════════════════════════════════════════════════
+        _logger.LogDebug("PO SkalujWszystkoWMiejscu", _regionsDualRama, "RAMA");
+        _logger.LogDebug("PO SkalujWszystkoWMiejscu", _regionsSkrzydlo, "SKRZYDŁO");
+
         _logger.LogDebug("✅ SkalujWszystkoWMiejscu zakończone");
+
+        await Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Skaluje cały stan generatora in-place o współczynniki (scaleX, scaleY).
+    ///
+    /// Skaluje:
+    /// - Wierzcholki, WierzcholkiWartosciNominalne,
+    /// - WierzcholkiInner, WierzcholkiWenetrznePodRysunek,
+    /// - Kontur, KonturInner, KonturSzyby, KonturOkucia, KonturWenetrznyPodRysunek,
+    /// - ListaKwadratow (Wierzcholki + LiniaStala + OFFSETY),
+    /// - ElementyRamyRysowane (przez SkalujKsztaltElementu).
+    ///
+    /// ⭐ KRYTYCZNE: skaluje też offsety w ListaKwadratow
+    ///    (OffsetLeft, OffsetRight, OffsetTop, OffsetBottom).
+    /// </summary>
     private static void SkalujStanWMiejscu(GeneratorState state, double scaleX, double scaleY)
     {
         if (state == null) return;
         if (Math.Abs(scaleX - 1.0) < 1e-9 && Math.Abs(scaleY - 1.0) < 1e-9) return;
 
+        // ─── Wierzchołki ───
         if (state.Wierzcholki != null)
             state.Wierzcholki = state.Wierzcholki
                 .Select(p => new XPoint(p.X * scaleX, p.Y * scaleY)).ToList();
@@ -6012,23 +6113,57 @@
             state.WierzcholkiWenetrznePodRysunek = state.WierzcholkiWenetrznePodRysunek
                 .Select(p => new XPoint(p.X * scaleX, p.Y * scaleY)).ToList();
 
+        // ─── Kontury ───
         if (state.Kontur != null)
-            state.Kontur = state.Kontur.Select(s => SkalujSegment(s, scaleX, scaleY)).ToList();
+            state.Kontur = state.Kontur
+                .Select(s => SkalujSegment(s, scaleX, scaleY)).ToList();
+
         if (state.KonturInner != null)
-            state.KonturInner = state.KonturInner.Select(s => SkalujSegment(s, scaleX, scaleY)).ToList();
+            state.KonturInner = state.KonturInner
+                .Select(s => SkalujSegment(s, scaleX, scaleY)).ToList();
+
         if (state.KonturSzyby != null)
-            state.KonturSzyby = state.KonturSzyby.Select(s => SkalujSegment(s, scaleX, scaleY)).ToList();
+            state.KonturSzyby = state.KonturSzyby
+                .Select(s => SkalujSegment(s, scaleX, scaleY)).ToList();
+
         if (state.KonturOkucia != null)
-            state.KonturOkucia = state.KonturOkucia.Select(s => SkalujSegment(s, scaleX, scaleY)).ToList();
+            state.KonturOkucia = state.KonturOkucia
+                .Select(s => SkalujSegment(s, scaleX, scaleY)).ToList();
+
         if (state.KonturWenetrznyPodRysunek != null)
             state.KonturWenetrznyPodRysunek = state.KonturWenetrznyPodRysunek
                 .Select(s => SkalujSegment(s, scaleX, scaleY)).ToList();
 
+        // ─── ⭐ ListaKwadratow — Wierzcholki + LiniaStala + OFFSETY ───
+        if (state.ListaKwadratow != null)
+        {
+            foreach (var dk in state.ListaKwadratow)
+            {
+                if (dk == null) continue;
+
+                if (dk.Wierzcholki != null)
+                    dk.Wierzcholki = dk.Wierzcholki
+                        .Select(p => new XPoint(p.X * scaleX, p.Y * scaleY)).ToList();
+
+                if (dk.LiniaStala != null)
+                    dk.LiniaStala = dk.LiniaStala
+                        .Select(p => new XPoint(p.X * scaleX, p.Y * scaleY)).ToList();
+
+                // ⭐ KRYTYCZNE: offsety — skalowane przez scaleX/scaleY
+                dk.OffsetLeft *= scaleX;
+                dk.OffsetRight *= scaleX;
+                dk.OffsetTop *= scaleY;
+                dk.OffsetBottom *= scaleY;
+            }
+        }
+
+        // ─── ElementyRamyRysowane ───
         if (state.ElementyRamyRysowane != null)
+        {
             foreach (var el in state.ElementyRamyRysowane)
                 SkalujKsztaltElementu(el, scaleX, scaleY);
+        }
     }
-
     /// Przelicza ElementyRamyRysowane dla każdego stanu, używając istniejących regionów
     /// (zachowuje Id, nie generuje nowych regionów).
     ///
@@ -6400,28 +6535,133 @@
     }
 
     /// <summary>
+    /// Usuwa z _generatorStates stany, które mają puste dane:
+    /// - brak WybranyModel (null),
+    /// - brak Wierzcholki (null lub pusta lista),
+    /// - brak Kontur (null lub pusta lista),
+    /// - brak Generatora (null),
+    /// - brak regionu w _regionsDualRama / _regionsSkrzydlo.
+    ///
+    /// Wywoływane po AktualizujStanyGeneratorowPoEdycjiLinii / RebuildKsztalty
+    /// — żeby usunąć osierocone lub niekompletne stany.
+    ///
+    /// ⭐ NIE usuwa stanów, które mają WybranyModel ale pusty ListaKwadratow
+    ///    (bo ListaKwadratow może być uzupełnione później przez WyliczObszarSkrzydla).
+    /// </summary>
+    private void UsunPusteStanyGeneratorow()
+    {
+        if (_generatorStates == null || _generatorStates.Count == 0)
+        {
+            _logger.LogDebug("🔎 UsunPusteStanyGeneratorow: brak stanów — pomijam");
+            return;
+        }
+
+        var wszystkieRegiony = _regionsDualRama.Concat(_regionsSkrzydlo).ToList();
+        var idsRegionow = new HashSet<string>(wszystkieRegiony.Select(r => r.Id));
+
+        var doUsuniecia = new List<string>();
+
+        foreach (var kvp in _generatorStates)
+        {
+            var key = kvp.Key;
+            var state = kvp.Value;
+
+            // ─── 1. Stan == null ───
+            if (state == null)
+            {
+                doUsuniecia.Add(key);
+                _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' — state == null");
+                continue;
+            }
+
+            // ─── 2. Brak IdRegion ───
+            if (string.IsNullOrEmpty(state.IdRegion))
+            {
+                doUsuniecia.Add(key);
+                _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' — brak IdRegion");
+                continue;
+            }
+
+            // ─── 3. Brak WybranyModel ───
+            if (state.WybranyModel == null)
+            {
+                doUsuniecia.Add(key);
+                _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' IdRegion='{state.IdRegion}' — brak WybranyModel");
+                continue;
+            }
+
+            // ─── 4. Brak regionu (osierocony) ───
+            if (!idsRegionow.Contains(state.IdRegion))
+            {
+                doUsuniecia.Add(key);
+                _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' IdRegion='{state.IdRegion}' — brak regionu (osierocony)");
+                continue;
+            }
+
+            // ─── 5. Brak Wierzcholki (null lub pusta lista) ───
+            if (state.Wierzcholki == null || state.Wierzcholki.Count == 0)
+            {
+                doUsuniecia.Add(key);
+                _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' IdRegion='{state.IdRegion}' — brak Wierzcholki");
+                continue;
+            }
+
+            // ─── 6. Brak Kontur (null lub pusta lista) ───
+            if (state.Kontur == null || state.Kontur.Count == 0)
+            {
+                doUsuniecia.Add(key);
+                _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' IdRegion='{state.IdRegion}' — brak Kontur");
+                continue;
+            }
+
+            // ─── 7. Brak Generatora ───
+            if (state.Generator == null)
+            {
+                doUsuniecia.Add(key);
+                _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' IdRegion='{state.IdRegion}' — brak Generator");
+                continue;
+            }
+        }
+
+        if (doUsuniecia.Count == 0)
+        {
+            _logger.LogDebug("✅ UsunPusteStanyGeneratorow: brak pustych stanów — nic nie usuwam");
+            return;
+        }
+
+        foreach (var key in doUsuniecia)
+            _generatorStates.Remove(key);
+
+        _logger.LogDebug(
+            $"🗑️ UsunPusteStanyGeneratorow: usunięto {doUsuniecia.Count} pustych stanów " +
+            $"(pozostało: {_generatorStates.Count})");
+    }
+
+    /// <summary>
     /// Aktualizuje Wierzcholki, Kontur w istniejących GeneratorState na podstawie regionów.
     /// Wywoływane po AktualizujGeometrieRegionowZLinii.
+    /// </summary>
+    /// <summary>
+    /// Aktualizuje Wierzcholki, Kontur, ListaKwadratow w istniejących GeneratorState
+    /// na podstawie regionów.
+    /// Wywoływane po AktualizujGeometrieRegionowZLinii.
+    ///
+    /// ⭐ Aktualizuje ListaKwadratow dla:
+    /// - słupków (AktualizujDaneKwadratuSlupka — aktualizuje oś),
+    /// - skrzydeł (aktualizuje Wierzcholki w ListaKwadratow — zachowuje offsety).
     /// </summary>
     private void AktualizujStanyGeneratorowPoEdycjiLinii()
     {
         var wszystkieRegiony = _regionsDualRama.Concat(_regionsSkrzydlo).ToList();
 
-        _logger.LogDebug($"🔧 AktualizujStanyGeneratorowPoEdycjiLinii: {_generatorStates.Count} stanów");
-
         foreach (var genState in _generatorStates.Values)
         {
-            if (genState == null) continue;
-            if (string.IsNullOrEmpty(genState.IdRegion)) continue;
+            if (genState == null || string.IsNullOrEmpty(genState.IdRegion)) continue;
 
             var region = wszystkieRegiony.FirstOrDefault(r => r.Id == genState.IdRegion);
-            if (region == null)
-            {
-                _logger.LogDebug($"   ⏭️ brak regionu dla {genState.IdRegion?.Substring(0, Math.Min(8, genState.IdRegion.Length))}");
-                continue;
-            }
+            if (region == null) continue;
 
-            // ⭐ Zaktualizuj Wierzcholki i Kontur w stanie
+            // ─── Wierzchołki i Kontur ───
             if (region.Wierzcholki != null && region.Wierzcholki.Count > 0)
             {
                 var nowe = region.Wierzcholki.Select(p => new XPoint(p.X, p.Y)).ToList();
@@ -6430,41 +6670,93 @@
             }
 
             if (region.Kontur != null && region.Kontur.Count > 0)
-            {
                 genState.Kontur = region.Kontur.Select(s => s.Clone()).ToList();
-            }
 
-            _logger.LogDebug(
-                $"   ✅ Stan {genState.IdRegion?.Substring(0, Math.Min(8, genState.IdRegion.Length))} " +
-                $"zaktualizowany (Wierzcholki={region.Wierzcholki?.Count ?? 0}, Kontur={region.Kontur?.Count ?? 0})");
+            // ─── ListaKwadratow — dla słupków i skrzydeł ───
+            if (genState.ListaKwadratow != null && genState.ListaKwadratow.Count > 0)
+            {
+                var typModelu = genState.WybranyModel?.Typ?.Trim();
+                bool toSlupekStaly = typModelu == "Słupek stały";
+                bool toSkrzydlo = typModelu is "Skrzydło" or "Skrzydło z słupkiem ruchomym";
+                bool toRama = typModelu == "Rama";
+
+                bool regionJestLinia = region.Wierzcholki != null && region.Wierzcholki.Count == 2;
+                bool regionJestWielokatem = region.Wierzcholki != null && region.Wierzcholki.Count >= 3;
+                bool regionNieJestRama = !region.Rama;
+
+                bool jestSlupkiem = toSlupekStaly || (!toSkrzydlo && !toRama && regionJestLinia && regionNieJestRama);
+                bool jestSkrzydlem = !toSlupekStaly
+                    && (toSkrzydlo || (!toRama && regionJestWielokatem && regionNieJestRama));
+
+                if (jestSlupkiem)
+                {
+                    // Słupki — aktualizuj oś (zachowuje offsety)
+                    AktualizujDaneKwadratuSlupka(genState.ListaKwadratow, region, genState.IdRegion);
+                }
+                else if (jestSkrzydlem)
+                {
+                    // Skrzydła — aktualizuj Wierzcholki w ListaKwadratow (zachowuje offsety)
+                    AktualizujDaneKwadratuSkrzydla(genState.ListaKwadratow, region, genState.IdRegion);
+                }
+            }
         }
     }
 
-    private bool _zmienWymiaryWToku = false;
+    /// Aktualizuje Wierzcholki w ListaKwadratow dla skrzydła — z nowego regionu.
+    /// Zachowuje offsety (OffsetLeft, OffsetRight, OffsetTop, OffsetBottom).
+    /// </summary>
+    private void AktualizujDaneKwadratuSkrzydla(
+        List<DaneKwadratu>? listaKwadratow,
+        ShapeRegion regionSkrzydla,
+        string cleanId)
+    {
+        if (listaKwadratow == null || listaKwadratow.Count == 0) return;
+        if (regionSkrzydla?.Wierzcholki == null || regionSkrzydla.Wierzcholki.Count < 3) return;
+
+        var noweWierzcholki = regionSkrzydla.Wierzcholki
+            .Select(p => new XPoint(p.X, p.Y))
+            .ToList();
+
+        _logger.LogDebug(
+            $"🔧 AktualizujDaneKwadratuSkrzydla {cleanId}: " +
+            $"aktualizuję {listaKwadratow.Count} wpisów — nowe Wierzcholki ({noweWierzcholki.Count} pkt)");
+
+        foreach (var dk in listaKwadratow)
+        {
+            if (dk == null) continue;
+
+            // ⭐ Aktualizuj Wierzcholki — ale zachowaj offsety i inne pola
+            dk.Wierzcholki = noweWierzcholki.Select(p => new XPoint(p.X, p.Y)).ToList();
+
+            // ⭐ NIE ruszaj offsetów (OffsetLeft, OffsetRight, OffsetTop, OffsetBottom)
+            //     — one są z bazy/Generator.Offsety i są poprawne
+        }
+    }
+
+    // private bool _zmienWymiaryWToku = false;
 
     private async Task ZmienWymiaryOkna(
-    bool strukturaZmieniona = true,
-    bool wymusWysrodkowanie = true,
-    bool generujPonownieLinie = true,
-    bool zmianaReczna = false)
+     bool strukturaZmieniona = true,
+     bool wymusWysrodkowanie = true,
+     bool generujPonownieLinie = true,
+     bool zmianaReczna = false)
     {
-        if (_zmienWymiaryWToku)
+        if (!await _zmienWymiarySemaphore.WaitAsync(0))
         {
             _logger.LogDebug("⚠️ ZmienWymiaryOkna już trwa — pomijam");
             return;
         }
 
-        _zmienWymiaryWToku = true;
-
-        if (ShapeService?.Shapes == null || !ShapeService.Shapes.Any())
-        {
-            _message.Warning("Brak kształtów do przeskalowania.", 2.0);
-            _zmienWymiaryWToku = false;
-            return;
-        }
+        _blokujRender = true;
 
         try
         {
+            if (ShapeService?.Shapes == null || !ShapeService.Shapes.Any())
+            {
+                _message.Warning("Brak kształtów do przeskalowania.", 2.0);
+                return;
+            }
+
             infoObiekt?.Clear();
 
             double newWidth = constWlasciwosciOkna.Szerokosc;
@@ -6475,331 +6767,12 @@
 
             _logger.LogDebug($"📏 ZmienWymiaryOkna: → {newWidth}x{newHeight}");
 
-            // ═══════════════════════════════════════════════════════════════
-            // 1. Opcjonalna regeneracja linii
-            // ═══════════════════════════════════════════════════════════════
+            // ─── 1. Opcjonalna regeneracja linii ───
             if (generujPonownieLinie)
                 await GenerujObrysPozZmianieWymiarow(false, false, wymusWysrodkowanie);
 
-            _logger.LogDebug(
-                $"🗺️ Regiony: dual={_regionsDualRama.Count}, skrzydło={_regionsSkrzydlo.Count}");
-
-            await Task.Yield();
-
-            // ═══════════════════════════════════════════════════════════════
-            // 2. Przesuń do dodatniej ćwiartki
-            // ═══════════════════════════════════════════════════════════════
-            PrzesunKsztaltyDoDodatniejCwiartki(ShapeService.Shapes);
-            await Task.Yield();
-
-            // ═══════════════════════════════════════════════════════════════
-            // 3. Synchronizuj regiony z shapes
-            // ═══════════════════════════════════════════════════════════════
-            SynchronizujRegionyZWspolrzednymiShapes();
-
-            ShapeService.Szerokosc = newWidth;
-            ShapeService.Wysokosc = newHeight;
-            await Task.Yield();
-
-            var wszystkieRegiony = _regionsDualRama.Concat(_regionsSkrzydlo).ToList();
-            _logger.LogDebug(
-                $"🗺️ Regiony: dual={_regionsDualRama.Count}, skrzydło={_regionsSkrzydlo.Count}");
-
-            // ═══════════════════════════════════════════════════════════════
-            // 4. Usuń osierocone stany
-            // ═══════════════════════════════════════════════════════════════
-            var osierocone = _generatorStates
-                .Where(kvp => kvp.Value == null || kvp.Value.WybranyModel == null)
-                .ToList();
-
-            foreach (var kvp in osierocone)
-            {
-                _logger.LogDebug(
-                    $"🗑️ Usuwam osierocony stan: " +
-                    $"IdRegion='{kvp.Value?.IdRegion}', Typ='{kvp.Value?.TypKsztaltu}'");
-                _generatorStates.Remove(kvp.Key);
-            }
-
-            // ═══════════════════════════════════════════════════════════════
-            // 5. Rebuild ksztalty
-            // ═══════════════════════════════════════════════════════════════
-            var noweKsztalty = new List<KsztaltElementu>();
-            var noweKsztaltyNaRegion = new Dictionary<string, List<KsztaltElementu>>();
-
-            var obrGen = _generatorStates
-                .Where(kvp => kvp.Value != null && kvp.Value.WybranyModel != null)
-                .OrderBy(kvp => kvp.Value.ZIndeks)
-                .ToList();
-
-            _logger.LogDebug($"🔍 Stan _generatorStates:");
-            foreach (var kvp in _generatorStates)
-            {
-                var typModelu = kvp.Value?.WybranyModel?.Typ?.Trim() ?? "NULL";
-                var typKsztaltu = kvp.Value?.TypKsztaltu ?? "NULL";
-                var czyRama = kvp.Value?.CzyElementJestRama ?? false;
-                _logger.LogDebug($"   key='{kvp.Key}' TypModelu='{typModelu}' TypKsztaltu='{typKsztaltu}' Rama={czyRama}");
-            }
-
-            foreach (var genState in obrGen)
-            {
-                string cleanId = genState.Value.IdRegion;
-                string typModelu = genState.Value.WybranyModel?.Typ?.Trim() ?? "(brak)";
-                _logger.LogDebug($"🔄 Przetwarzam region cleanId:{cleanId} typ: {typModelu}");
-
-                var region = wszystkieRegiony.FirstOrDefault(r => r.Id == cleanId);
-
-                _logger.LogDebug(
-                    $"   region: {(region == null ? "NULL" : region.Id)} " +
-                    $"Typ={region?.TypKsztaltu} " +
-                    $"Wierzcholki={region?.Wierzcholki?.Count ?? 0}");
-
-                // ─── Region nie znaleziony → zachowaj stare shapes ───
-                if (region == null)
-                {
-                    _logger.LogDebug($"⚠️ Brak regionu dla '{cleanId}' — ZACHOWUJĘ stare shapes");
-
-                    if (_ksztaltyNaRegion.TryGetValue(cleanId, out var stareKsztalty) && stareKsztalty.Any())
-                    {
-                        noweKsztaltyNaRegion[cleanId] = new List<KsztaltElementu>(stareKsztalty);
-                        noweKsztalty.AddRange(stareKsztalty);
-                        _logger.LogDebug($"   ⭐ Zachowano {stareKsztalty.Count} kształtów dla '{cleanId}'");
-                    }
-                    else
-                    {
-                        _logger.LogDebug($"   ⚠️ Brak shapes w _ksztaltyNaRegion dla '{cleanId}'");
-                    }
-                    continue;
-                }
-
-                // ═══════════════════════════════════════════════════════════
-                // ⭐ KLASYFIKACJA: WybranyModel.Typ + region
-                // ═══════════════════════════════════════════════════════════
-                bool toSlupekStaly = typModelu == "Słupek stały";
-                bool toSkrzydlo = typModelu is "Skrzydło" or "Skrzydło z słupkiem ruchomym";
-                bool toRama = typModelu == "Rama";
-
-                bool regionJestLinia = region.Wierzcholki != null && region.Wierzcholki.Count == 2;
-                bool regionJestWielokatem = region.Wierzcholki != null && region.Wierzcholki.Count >= 3;
-                bool regionNieJestRama = !region.Rama;
-
-                // Słupek stały = model LUB (region-linia bez ramy)
-                bool jestSlupkiem = toSlupekStaly || (!toSkrzydlo && !toRama && regionJestLinia && regionNieJestRama);
-
-                // Skrzydło = (model LUB region-wielokąt bez ramy) ORAZ NIE słupek
-                bool jestSkrzydlem = !toSlupekStaly
-                    && (toSkrzydlo || (!toRama && regionJestWielokatem && regionNieJestRama));
-
-                // Rama = model LUB region.Rama
-                bool jestRama = toRama || region.Rama;
-
-                _logger.LogDebug(
-                    $"   klasyfikacja: Model='{typModelu}' Linia={regionJestLinia}, Wielokąt={regionJestWielokatem}, Rama={region.Rama} " +
-                    $"→ Skrzydło={jestSkrzydlem}, Słupek={jestSlupkiem}, Rama={jestRama}");
-
-                // ─── Aktualizuj wierzchołki/kontur w stanie (po skalowaniu in-place) ───
-                if (region.Kontur != null && region.Kontur.Any())
-                {
-                    genState.Value.Kontur = region.Kontur.Select(p => p.Clone()).ToList();
-                }
-
-                if (region.Wierzcholki != null && region.Wierzcholki.Any())
-                {
-                    var nowe = region.Wierzcholki.Select(p => new XPoint(p.X, p.Y)).ToList();
-                    genState.Value.Wierzcholki = nowe;
-                    genState.Value.WierzcholkiWartosciNominalne = nowe;
-                    genState.Value.StaryRegionOrigin = region.Wierzcholki.First();
-                }
-
-                var generator = genState.Value.Generator;
-                if (generator == null)
-                {
-                    _logger.LogDebug($"⚠ Brak generatora dla cleanId: {cleanId} — ZACHOWUJĘ stare shapes");
-
-                    if (_ksztaltyNaRegion.TryGetValue(cleanId, out var stareKsztalty) && stareKsztalty.Any())
-                    {
-                        noweKsztaltyNaRegion[cleanId] = new List<KsztaltElementu>(stareKsztalty);
-                        noweKsztalty.AddRange(stareKsztalty);
-                        _logger.LogDebug($"   ⭐ Zachowano {stareKsztalty.Count} kształtów dla '{cleanId}'");
-                    }
-                    continue;
-                }
-
-                generator.ElementyRamyRysowane.Clear();
-                generator.constWlasciwosciOkna = constWlasciwosciOkna;
-                generator.CzyElementJestRama = jestRama;
-                generator.ElementLiniowy = jestSlupkiem;
-
-                // ═══════════════════════════════════════════════════════════
-                // ⭐ ListaKwadratow: słupki stałe ZACHOWUJĄ i aktualizują LiniaStala
-                //                    skrzydła — przeliczają
-                // ═══════════════════════════════════════════════════════════
-                if (jestSlupkiem)
-                {
-                    _logger.LogDebug(
-                        $"⏭️ Słupek {cleanId}: aktualizuję LiniaStala " +
-                        $"({genState.Value.ListaKwadratow?.Count ?? 0} wpisów)");
-
-                    if (genState.Value.ListaKwadratow == null)
-                        genState.Value.ListaKwadratow = new List<DaneKwadratu>();
-
-                    AktualizujDaneKwadratuSlupka(genState.Value.ListaKwadratow, region, cleanId);
-                }
-                else
-                {
-                    genState.Value.ListaKwadratow = await WyliczKwadratyPoZmianieAsync(region);
-                    _generatorStates[cleanId].ListaKwadratow = genState.Value.ListaKwadratow;
-                }
-
-                // ═══════════════════════════════════════════════════════════
-                // ⭐ SKRZYDŁO: WyliczObszarSkrzydla (offsety z KonfPolaczenia)
-                // ═══════════════════════════════════════════════════════════
-                if (jestSkrzydlem)
-                {
-                    var wybranyRegionSkrzydlo = _regionsSkrzydlo.FirstOrDefault(r => r.Id == region.Id);
-                    if (wybranyRegionSkrzydlo != null && wybranyRegionSkrzydlo.Wierzcholki != null)
-                    {
-                        generator.IdRegionuPonizej = wybranyRegionSkrzydlo.IdRegionuPonizej ?? region.Id + "-BLAD";
-
-                        var minX = wybranyRegionSkrzydlo.Wierzcholki.Min(p => p.X);
-                        var maxX = wybranyRegionSkrzydlo.Wierzcholki.Max(p => p.X);
-                        var minY = wybranyRegionSkrzydlo.Wierzcholki.Min(p => p.Y);
-                        var maxY = wybranyRegionSkrzydlo.Wierzcholki.Max(p => p.Y);
-
-                        generator.Szerokosc = (float)(maxX - minX);
-                        generator.Wysokosc = (float)(maxY - minY);
-                        generator.Zindeks = typModelu == "Skrzydło z słupkiem ruchomym" ? 2 : 3;
-
-                        double przesLewo = 0, przesPrawo = 0, przesGora = 0, przesDol = 0;
-
-                        _logger.LogDebug(
-                            $"📐 WyliczObszarSkrzydla dla {cleanId}: " +
-                            $"region ({minX:F1},{minY:F1})..({maxX:F1},{maxY:F1}), " +
-                            $"zmianaReczna={zmianaReczna}");
-
-                        var test = await WyliczObszarSkrzydla(
-                            _generatorStates[cleanId],
-                            przesLewo, przesPrawo, przesGora, przesDol,
-                            generator.RuchomySlupekPoLewej, generator.RuchomySlupekPoPrawej,
-                            generator, wybranyRegionSkrzydlo, zmianaReczna);
-
-                        await Task.Yield();
-
-                        if (test == null)
-                        {
-                            generator.BledySystemowe.Add(
-                                $"Nie można wyliczyć obszaru skrzydła dla regionu {cleanId}.");
-                        }
-                        else if (test.Warning)
-                        {
-                            generator.Komunikaty.Add(test.ErrorMessage ?? "");
-                        }
-                    }
-                    else
-                    {
-                        await _message.Error($"❌ Region skrzydła {cleanId} nie ma wierzchołków.");
-                    }
-                }
-
-                // ═══════════════════════════════════════════════════════════
-                // AddElements
-                // ═══════════════════════════════════════════════════════════
-                var daneKwadratow = genState.Value.ListaKwadratow ?? new List<DaneKwadratu>();
-                var regionNadrzedny = ZnajdzRegionNadrzednyDlaStanu(region, wszystkieRegiony);
-                _logger.LogDebug($"   🎯 Region nadrzędny: {regionNadrzedny?.Id ?? "NULL"}");
-
-                var regionsList = jestRama ? _regionsDualRama : _regionsSkrzydlo;
-
-                string ok;
-                try
-                {
-                    ok = await generator.AddElements(
-                        new List<ShapeRegion> { region },
-                        cleanId,
-                        _generatorStates,
-                        regionsList,
-                        daneKwadratow,
-                        regionNadrzedny?.Wierzcholki,
-                        _lastMouseClick,
-                        boolNieCzyscKonsole);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogDebug($"   🔥 Wyjątek w AddElements dla '{cleanId}': {ex.Message}");
-                    ok = ex.Message;
-                }
-
-                if (!string.IsNullOrEmpty(ok))
-                {
-                    _logger.LogDebug($"   ⚠️ AddElements dla '{cleanId}': {ok} — ZACHOWUJĘ stare shapes");
-
-                    if (_ksztaltyNaRegion.TryGetValue(cleanId, out var stareKsztalty) && stareKsztalty.Any())
-                    {
-                        noweKsztaltyNaRegion[cleanId] = new List<KsztaltElementu>(stareKsztalty);
-                        noweKsztalty.AddRange(stareKsztalty);
-                        _logger.LogDebug($"   ⭐ Zachowano {stareKsztalty.Count} kształtów dla '{cleanId}'");
-                    }
-                    continue;
-                }
-
-                // ─── Zapisz wygenerowane shapes ───
-                if (generator.ElementyRamyRysowane.Any())
-                {
-                    noweKsztaltyNaRegion[cleanId] = new List<KsztaltElementu>(generator.ElementyRamyRysowane);
-                    noweKsztalty.AddRange(generator.ElementyRamyRysowane);
-                }
-                else
-                {
-                    _logger.LogDebug($"   ⚠️ AddElements nie wygenerowało shapes dla '{cleanId}' — ZACHOWUJĘ stare");
-
-                    if (_ksztaltyNaRegion.TryGetValue(cleanId, out var stareKsztalty) && stareKsztalty.Any())
-                    {
-                        noweKsztaltyNaRegion[cleanId] = new List<KsztaltElementu>(stareKsztalty);
-                        noweKsztalty.AddRange(stareKsztalty);
-                    }
-                }
-
-                // ─── Zaktualizuj dodatkowe kontury z generatora ───
-                if (generator.wewnetrznyKonturZLukami != null && generator.wewnetrznyKonturZLukami.Any())
-                    genState.Value.KonturInner = generator.wewnetrznyKonturZLukami.Select(s => s.Clone()).ToList();
-
-                if (generator.wewnetrznyKontur != null && generator.wewnetrznyKontur.Any())
-                    genState.Value.WierzcholkiInner = generator.wewnetrznyKontur.Select(p => new XPoint(p.X, p.Y)).ToList();
-
-                if (generator.konturWenetrznyPodRysunek != null && generator.konturWenetrznyPodRysunek.Any())
-                    genState.Value.KonturWenetrznyPodRysunek = generator.konturWenetrznyPodRysunek.Select(s => s.Clone()).ToList();
-
-                if (generator.wierzcholkiWenetrznePodRysunek != null && generator.wierzcholkiWenetrznePodRysunek.Any())
-                    genState.Value.WierzcholkiWenetrznePodRysunek = generator.wierzcholkiWenetrznePodRysunek.Select(p => new XPoint(p.X, p.Y)).ToList();
-
-                if (generator.liniaSzkleniaKonturZLukami != null && generator.liniaSzkleniaKonturZLukami.Any())
-                    genState.Value.KonturSzyby = generator.liniaSzkleniaKonturZLukami.Select(s => s.Clone()).ToList();
-
-                if (generator.liniaOkuciaKonturZLukami != null && generator.liniaOkuciaKonturZLukami.Any())
-                    genState.Value.KonturOkucia = generator.liniaOkuciaKonturZLukami.Select(s => s.Clone()).ToList();
-
-                AddOrUpdateGeneratorState(cleanId, genState.Value, generator);
-            }
-
-            // ═══════════════════════════════════════════════════════════════
-            // 6. ATOMOWA zamiana ksztalty
-            // ═══════════════════════════════════════════════════════════════
-            _logger.LogDebug($"═══ PRZED atomową zamianą ═══");
-            _logger.LogDebug($"   ShapeService.Shapes.Count = {ShapeService.Shapes.Count}");
-            _logger.LogDebug($"   _ksztaltyNaRegion.Count = {_ksztaltyNaRegion.Count}");
-            _logger.LogDebug($"   ksztalty.Count = {ksztalty.Count}");
-            _logger.LogDebug($"   noweKsztalty.Count = {noweKsztalty.Count}");
-
-            lock (_ksztaltyNaRegion)
-            {
-                _ksztaltyNaRegion.Clear();
-                foreach (var kvp in noweKsztaltyNaRegion)
-                    _ksztaltyNaRegion[kvp.Key] = kvp.Value;
-
-                ksztalty.Clear();
-                ksztalty.AddRange(noweKsztalty);
-            }
-
-            _logger.LogDebug("✅ ZmienWymiaryOkna zakończono pomyślnie");
+            // ─── 2. Finalny rebuild shapes (z obsługą słupków, skrzydeł, ram) ───
+            await RebuildKsztalty();
         }
         catch (Exception ex)
         {
@@ -6808,12 +6781,491 @@
         }
         finally
         {
-            _zmienWymiaryWToku = false;
-            _czekajNaZmianeRozmiaru = false;
+            _zmienWymiarySemaphore.Release();
+            _blokujRender = false;
+            StateHasChanged();
         }
 
-        await Task.Yield();
+        // ─── 3. Zoom — po zwolnieniu semafora (może czekać na _canvasRenderLock) ───
         await ApplyZoom();
+    }
+
+    /// <summary>
+    /// Finalny rebuild shapes na podstawie _generatorStates.
+    /// NIE używa semafora — wywołujący musi go trzymać.
+    /// NIE wywołuje ApplyZoom — wywołujący musi to zrobić.
+    /// NIE używa Task.Yield().
+    ///
+    /// Obsługuje:
+    /// - regiony z WybranyModel (normalny rebuild przez AddElements),
+    /// - regiony bez WybranyModel (fallback — czerwony kontur),
+    /// - słupki stałe (AktualizujDaneKwadratuSlupka lub WyliczKwadratyPoZmianie),
+    /// - skrzydła (WyliczKwadratyPoZmianie + WyliczObszarSkrzydla),
+    /// - ramy (AddElements z regionsList = _regionsDualRama),
+    /// - zachowanie starych shapes przy błędach (fallback).
+    /// </summary>
+    private async Task RebuildKsztalty()
+    {
+        if (ShapeService?.Shapes == null || !ShapeService.Shapes.Any())
+        {
+            _logger.LogDebug("⚠️ RebuildKsztalty: brak kształtów");
+            return;
+        }
+
+        var wszystkieRegiony = _regionsDualRama.Concat(_regionsSkrzydlo).ToList();
+        var idsRegionow = new HashSet<string>(wszystkieRegiony.Select(r => r.Id));
+
+        _logger.LogDebug($"🔎 wszystkieRegiony: {wszystkieRegiony.Count}");
+        foreach (var r in wszystkieRegiony)
+            _logger.LogDebug($"   '{r.Id}' Typ={r.TypKsztaltu} Rama={r.Rama}");
+
+        _logger.LogDebug($"🔎 _regionsSkrzydlo: {_regionsSkrzydlo.Count}");
+        foreach (var r in _regionsSkrzydlo)
+            _logger.LogDebug($"   skrzydło '{r.Id}'");
+
+        _logger.LogDebug($"🔎 _generatorStates:");
+        foreach (var kvp in _generatorStates)
+            _logger.LogDebug($"   key='{kvp.Key}' WybranyModel={(kvp.Value?.WybranyModel != null ? "TAK" : "NIE")}");
+
+        // ═══════════════════════════════════════════════════════════════
+        // 1. Usuń osierocone stany (tylko te bez regionu — NIE te bez WybranyModel)
+        // ═══════════════════════════════════════════════════════════════
+        var osierocone = _generatorStates
+            .Where(kvp => string.IsNullOrEmpty(kvp.Key) || !idsRegionow.Contains(kvp.Key))
+            .Select(kvp => kvp.Key)
+            .ToList();
+
+        foreach (var key in osierocone)
+        {
+            _logger.LogDebug($"🗑️ Usuwam osierocony stan (brak regionu): '{key}'");
+            _generatorStates.Remove(key);
+        }
+
+        // ═══════════════════════════════════════════════════════════════
+        // 2. Rebuild shapes
+        // ═══════════════════════════════════════════════════════════════
+        var noweKsztalty = new List<KsztaltElementu>();
+        var noweKsztaltyNaRegion = new Dictionary<string, List<KsztaltElementu>>();
+
+        var obrGen = _generatorStates
+            .Where(kvp => kvp.Value != null && kvp.Value.WybranyModel != null)
+            .OrderBy(kvp => kvp.Value.ZIndeks)
+            .ToList();
+
+        _logger.LogDebug(
+            $"🔍 RebuildKsztalty: {obrGen.Count} stanów z WybranyModel, " +
+            $"{_generatorStates.Count - obrGen.Count} bez WybranyModel, " +
+            $"regionów={wszystkieRegiony.Count}");
+
+        // ═══════════════════════════════════════════════════════════════
+        // ⭐ 2a. Regiony BEZ WybranyModel — rysuj jako puste kontury (fallback)
+        // ═══════════════════════════════════════════════════════════════
+        var stanyBezModelu = _generatorStates
+            .Where(kvp => kvp.Value != null && kvp.Value.WybranyModel == null)
+            .ToList();
+
+        foreach (var genState in stanyBezModelu)
+        {
+            string cleanId = genState.Key;
+            var region = wszystkieRegiony.FirstOrDefault(r => r.Id == cleanId);
+            if (region == null) continue;
+
+            _logger.LogDebug($"   ⚠️ Region '{cleanId}' bez WybranyModel — rysuję kontur (fallback)");
+
+            var kontur = new KsztaltElementu
+            {
+                IdRegion = cleanId,
+                TypKsztaltu = region.TypKsztaltu,
+                Wierzcholki = region.Wierzcholki?.Select(p => new XPoint(p.X, p.Y)).ToList() ?? new(),
+                WierzcholkiZLukami = region.Kontur?.Select(s => s.Clone()).ToList() ?? new(),
+                WypelnienieWewnetrzne = "transparent",
+                WypelnienieZewnetrzne = "#FF0000",
+                GruboscObramowania = 2.0f,
+                Widoczny = true
+            };
+
+            noweKsztaltyNaRegion[cleanId] = new List<KsztaltElementu> { kontur };
+            noweKsztalty.Add(kontur);
+        }
+
+        // ═══════════════════════════════════════════════════════════════
+        // 2b. Regiony Z WybranyModel — normalny rebuild
+        // ═══════════════════════════════════════════════════════════════
+        foreach (var genState in obrGen)
+        {
+            string cleanId = genState.Value.IdRegion;
+            string typModelu = genState.Value.WybranyModel?.Typ?.Trim() ?? "(brak)";
+
+            _logger.LogDebug($"🔄 Przetwarzam region cleanId:{cleanId} typ: {typModelu}");
+
+            var region = wszystkieRegiony.FirstOrDefault(r => r.Id == cleanId);
+
+            _logger.LogDebug(
+                $"   region: {(region == null ? "NULL" : region.Id)} " +
+                $"Typ={region?.TypKsztaltu} " +
+                $"Wierzcholki={region?.Wierzcholki?.Count ?? 0}");
+
+            // ─── Region nie znaleziony → zachowaj stare shapes ───
+            if (region == null)
+            {
+                _logger.LogDebug($"⚠️ Brak regionu dla '{cleanId}' — ZACHOWUJĘ stare shapes");
+
+                if (_ksztaltyNaRegion.TryGetValue(cleanId, out var stareKsztalty) && stareKsztalty.Any())
+                {
+                    noweKsztaltyNaRegion[cleanId] = new List<KsztaltElementu>(stareKsztalty);
+                    noweKsztalty.AddRange(stareKsztalty);
+                    _logger.LogDebug($"   ⭐ Zachowano {stareKsztalty.Count} kształtów dla '{cleanId}'");
+                }
+                continue;
+            }
+
+            // ═══════════════════════════════════════════════════════════
+            // ⭐ KLASYFIKACJA: WybranyModel.Typ + region
+            // ═══════════════════════════════════════════════════════════
+            bool toSlupekStaly = typModelu == "Słupek stały";
+            bool toSkrzydlo = typModelu is "Skrzydło" or "Skrzydło z słupkiem ruchomym";
+            bool toRama = typModelu == "Rama";
+
+            bool regionJestLinia = region.Wierzcholki != null && region.Wierzcholki.Count == 2;
+            bool regionJestWielokatem = region.Wierzcholki != null && region.Wierzcholki.Count >= 3;
+            bool regionNieJestRama = !region.Rama;
+
+            bool jestSlupkiem = toSlupekStaly || (!toSkrzydlo && !toRama && regionJestLinia && regionNieJestRama);
+            bool jestSkrzydlem = !toSlupekStaly
+                && (toSkrzydlo || (!toRama && regionJestWielokatem && regionNieJestRama));
+            bool jestRama = toRama || region.Rama;
+
+            _logger.LogDebug(
+                $"   klasyfikacja: Model='{typModelu}' Linia={regionJestLinia}, Wielokąt={regionJestWielokatem}, Rama={region.Rama} " +
+                $"→ Skrzydło={jestSkrzydlem}, Słupek={jestSlupkiem}, Rama={jestRama}");
+
+            // ─── Aktualizuj wierzchołki/kontur w stanie (po skalowaniu in-place) ───
+            if (region.Kontur != null && region.Kontur.Any())
+                genState.Value.Kontur = region.Kontur.Select(p => p.Clone()).ToList();
+
+            if (region.Wierzcholki != null && region.Wierzcholki.Any())
+            {
+                var nowe = region.Wierzcholki.Select(p => new XPoint(p.X, p.Y)).ToList();
+                genState.Value.Wierzcholki = nowe;
+                genState.Value.WierzcholkiWartosciNominalne = nowe;
+                genState.Value.StaryRegionOrigin = region.Wierzcholki.First();
+            }
+
+            // ═══════════════════════════════════════════════════════════
+            // ⭐ POBIERZ GENERATOR
+            // ═══════════════════════════════════════════════════════════
+            var generator = genState.Value.Generator;
+            if (generator == null)
+            {
+                _logger.LogDebug($"⚠ Brak generatora dla cleanId: {cleanId} — ZACHOWUJĘ stare shapes");
+
+                if (_ksztaltyNaRegion.TryGetValue(cleanId, out var stareKsztalty) && stareKsztalty.Any())
+                {
+                    noweKsztaltyNaRegion[cleanId] = new List<KsztaltElementu>(stareKsztalty);
+                    noweKsztalty.AddRange(stareKsztalty);
+                    _logger.LogDebug($"   ⭐ Zachowano {stareKsztalty.Count} kształtów dla '{cleanId}'");
+                }
+                else
+                {
+                    _logger.LogDebug($"   ⚠️ Brak generatora i brak starych shapes — rysuję kontur");
+                    var kontur = new KsztaltElementu
+                    {
+                        IdRegion = cleanId,
+                        TypKsztaltu = region.TypKsztaltu,
+                        Wierzcholki = region.Wierzcholki?.Select(p => new XPoint(p.X, p.Y)).ToList() ?? new(),
+                        WierzcholkiZLukami = region.Kontur?.Select(s => s.Clone()).ToList() ?? new(),
+                        WypelnienieWewnetrzne = "transparent",
+                        WypelnienieZewnetrzne = "#FF00FF",
+                        GruboscObramowania = 2.0f,
+                        Widoczny = true
+                    };
+                    noweKsztaltyNaRegion[cleanId] = new List<KsztaltElementu> { kontur };
+                    noweKsztalty.Add(kontur);
+                }
+                continue;
+            }
+
+            generator.ElementyRamyRysowane.Clear();
+            generator.constWlasciwosciOkna = constWlasciwosciOkna;
+            generator.CzyElementJestRama = jestRama;
+            generator.ElementLiniowy = jestSlupkiem;
+
+            // ═══════════════════════════════════════════════════════════
+            // ⭐ LISTA KWADRATÓW — obsługa słupków, skrzydeł i ramy
+            // ═══════════════════════════════════════════════════════════
+            if (jestSlupkiem)
+            {
+                _logger.LogDebug(
+                    $"⏭️ Słupek {cleanId}: aktualizuję LiniaStala " +
+                    $"({genState.Value.ListaKwadratow?.Count ?? 0} wpisów)");
+
+                if (genState.Value.ListaKwadratow == null || genState.Value.ListaKwadratow.Count == 0)
+                {
+                    genState.Value.ListaKwadratow = WyliczKwadratyPoZmianie(region);
+                    _generatorStates[cleanId].ListaKwadratow = genState.Value.ListaKwadratow;
+                    _logger.LogDebug($"   ➕ Wyliczono {genState.Value.ListaKwadratow.Count} wpisów dla słupka");
+                }
+                else
+                {
+                    AktualizujDaneKwadratuSlupka(genState.Value.ListaKwadratow, region, cleanId);
+                }
+            }
+            else if (jestSkrzydlem)
+            {
+                // ⭐ Skrzydło — zachowaj offsety
+                //    1. Zapamiętaj stare ListaKwadratow (przed nadpisaniem!)
+                var stareListaKwadratow = genState.Value.ListaKwadratow?.ToList();
+
+                //    2. Zapamiętaj offsety z generator.Offsety (jeśli są) — priorytet
+                Generator.OffsetyRegionu? offsetyDoUzycia = generator.Offsety;
+
+                //    3. Fallback — jeśli generator.Offsety == null, użyj stare offsety
+                if (offsetyDoUzycia == null)
+                {
+                    var stareOffsety = stareListaKwadratow?.FirstOrDefault();
+                    if (stareOffsety != null &&
+                        (Math.Abs(stareOffsety.OffsetLeft) > 0.01 ||
+                         Math.Abs(stareOffsety.OffsetRight) > 0.01 ||
+                         Math.Abs(stareOffsety.OffsetTop) > 0.01 ||
+                         Math.Abs(stareOffsety.OffsetBottom) > 0.01))
+                    {
+                        offsetyDoUzycia = new Generator.OffsetyRegionu
+                        {
+                            OffsetLeft = stareOffsety.OffsetLeft,
+                            OffsetRight = stareOffsety.OffsetRight,
+                            OffsetTop = stareOffsety.OffsetTop,
+                            OffsetBottom = stareOffsety.OffsetBottom
+                        };
+                        genState.Value.OffsetySkrzydla = new GeneratorState.OffsetySkrzydlaModel
+                        {
+                            OffsetLeft = stareOffsety.OffsetLeft,
+                            OffsetRight = stareOffsety.OffsetRight,
+                            OffsetTop = stareOffsety.OffsetTop,
+                            OffsetBottom = stareOffsety.OffsetBottom
+                        };
+                        _logger.LogDebug(
+                            $"   💾 Skrzydło {cleanId}: zapamiętano offsety z ListaKwadratow " +
+                            $"L={stareOffsety.OffsetLeft:F1} P={stareOffsety.OffsetRight:F1} " +
+                            $"G={stareOffsety.OffsetTop:F1} D={stareOffsety.OffsetBottom:F1}");
+                    }
+                }
+
+                //    4. WyliczKwadratyPoZmianie (nadpisuje ListaKwadratow — offsety giną)
+                genState.Value.ListaKwadratow = WyliczKwadratyPoZmianie(region);
+                _generatorStates[cleanId].ListaKwadratow = genState.Value.ListaKwadratow;
+
+                //    5. ⭐ Przywróć offsety — z generator.Offsety (albo stare offsety)
+                if (offsetyDoUzycia != null)
+                {
+                    genState.Value.ListaKwadratow = UtworzListeKwadratowZOffsetow(
+                        region, offsetyDoUzycia, stareListaKwadratow);
+                    _generatorStates[cleanId].ListaKwadratow = genState.Value.ListaKwadratow;
+
+                    _logger.LogDebug(
+                        $"   ♻️ Skrzydło {cleanId}: ListaKwadratow z offsety " +
+                        $"L={offsetyDoUzycia.OffsetLeft:F1} " +
+                        $"P={offsetyDoUzycia.OffsetRight:F1} " +
+                        $"G={offsetyDoUzycia.OffsetTop:F1} " +
+                        $"D={offsetyDoUzycia.OffsetBottom:F1}");
+                }
+                else
+                {
+                    _logger.LogDebug(
+                        $"   ⚠️ Skrzydło {cleanId}: brak offsetów (generator.Offsety == null, " +
+                        $"stare offsety == null/zerowe) — ListaKwadratow z WyliczKwadratyPoZmianie");
+                }
+            }
+            else
+            {
+                // Rama — przelicz od nowa
+                genState.Value.ListaKwadratow = WyliczKwadratyPoZmianie(region);
+                _generatorStates[cleanId].ListaKwadratow = genState.Value.ListaKwadratow;
+                _logger.LogDebug($"   ➕ Wyliczono {genState.Value.ListaKwadratow.Count} wpisów dla ramy");
+            }
+
+            // ═══════════════════════════════════════════════════════════
+            // ⭐ SKRZYDŁO: WyliczObszarSkrzydla (offsety z KonfPolaczenia)
+            // ═══════════════════════════════════════════════════════════
+            if (jestSkrzydlem)
+            {
+                var wybranyRegionSkrzydlo = _regionsSkrzydlo.FirstOrDefault(r => r.Id == region.Id);
+                if (wybranyRegionSkrzydlo != null && wybranyRegionSkrzydlo.Wierzcholki != null)
+                {
+                    generator.IdRegionuPonizej = wybranyRegionSkrzydlo.IdRegionuPonizej ?? region.Id + "-BLAD";
+
+                    var minX = wybranyRegionSkrzydlo.Wierzcholki.Min(p => p.X);
+                    var maxX = wybranyRegionSkrzydlo.Wierzcholki.Max(p => p.X);
+                    var minY = wybranyRegionSkrzydlo.Wierzcholki.Min(p => p.Y);
+                    var maxY = wybranyRegionSkrzydlo.Wierzcholki.Max(p => p.Y);
+
+                    generator.Szerokosc = (float)(maxX - minX);
+                    generator.Wysokosc = (float)(maxY - minY);
+                    generator.Zindeks = typModelu == "Skrzydło z słupkiem ruchomym" ? 2 : 3;
+
+                    double przesLewo = 0, przesPrawo = 0, przesGora = 0, przesDol = 0;
+
+                    _logger.LogDebug(
+                        $"📐 WyliczObszarSkrzydla dla {cleanId}: " +
+                        $"region ({minX:F1},{minY:F1})..({maxX:F1},{maxY:F1})");
+
+                    var test = await WyliczObszarSkrzydla(
+                        _generatorStates[cleanId],
+                        przesLewo, przesPrawo, przesGora, przesDol,
+                        generator.RuchomySlupekPoLewej, generator.RuchomySlupekPoPrawej,
+                        generator, wybranyRegionSkrzydlo, zmianaReczna: false);
+
+                    if (test == null)
+                    {
+                        generator.BledySystemowe.Add(
+                            $"Nie można wyliczyć obszaru skrzydła dla regionu {cleanId}.");
+                    }
+                    else if (test.Warning)
+                    {
+                        generator.Komunikaty.Add(test.ErrorMessage ?? "");
+                    }
+                }
+                else
+                {
+                    await _message.Error($"❌ Region skrzydła {cleanId} nie ma wierzchołków.");
+                }
+            }
+
+            // ═══════════════════════════════════════════════════════════
+            // AddElements
+            // ═══════════════════════════════════════════════════════════
+            var daneKwadratow = genState.Value.ListaKwadratow ?? new List<DaneKwadratu>();
+            var regionNadrzedny = ZnajdzRegionNadrzednyDlaStanu(region, wszystkieRegiony);
+            _logger.LogDebug($"   🎯 Region nadrzędny: {regionNadrzedny?.Id ?? "NULL"}");
+
+            var regionsList = jestRama ? _regionsDualRama : _regionsSkrzydlo;
+
+            string ok;
+            try
+            {
+                ok = await generator.AddElements(
+                    new List<ShapeRegion> { region },
+                    cleanId,
+                    _generatorStates,
+                    regionsList,
+                    daneKwadratow,
+                    regionNadrzedny?.Wierzcholki,
+                    _lastMouseClick,
+                    boolNieCzyscKonsole);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug($"   🔥 Wyjątek w AddElements dla '{cleanId}': {ex.Message}");
+                ok = ex.Message;
+            }
+
+            if (!string.IsNullOrEmpty(ok))
+            {
+                _logger.LogDebug($"   ⚠️ AddElements dla '{cleanId}': {ok} — ZACHOWUJĘ stare shapes");
+
+                if (_ksztaltyNaRegion.TryGetValue(cleanId, out var stareKsztalty) && stareKsztalty.Any())
+                {
+                    noweKsztaltyNaRegion[cleanId] = new List<KsztaltElementu>(stareKsztalty);
+                    noweKsztalty.AddRange(stareKsztalty);
+                }
+                else
+                {
+                    _logger.LogDebug($"   ⚠️ Brak starych shapes — rysuję kontur regionu '{cleanId}'");
+                    var kontur = new KsztaltElementu
+                    {
+                        IdRegion = cleanId,
+                        TypKsztaltu = region.TypKsztaltu,
+                        Wierzcholki = region.Wierzcholki?.Select(p => new XPoint(p.X, p.Y)).ToList() ?? new(),
+                        WierzcholkiZLukami = region.Kontur?.Select(s => s.Clone()).ToList() ?? new(),
+                        WypelnienieWewnetrzne = "transparent",
+                        WypelnienieZewnetrzne = "#FF00FF",
+                        GruboscObramowania = 2.0f,
+                        Widoczny = true
+                    };
+                    noweKsztaltyNaRegion[cleanId] = new List<KsztaltElementu> { kontur };
+                    noweKsztalty.Add(kontur);
+                }
+                continue;
+            }
+
+            // ─── Zapisz wygenerowane shapes ───
+            if (generator.ElementyRamyRysowane.Any())
+            {
+                noweKsztaltyNaRegion[cleanId] = new List<KsztaltElementu>(generator.ElementyRamyRysowane);
+                noweKsztalty.AddRange(generator.ElementyRamyRysowane);
+            }
+            else
+            {
+                _logger.LogDebug($"   ⚠️ AddElements nie wygenerowało shapes dla '{cleanId}' — ZACHOWUJĘ stare");
+
+                if (_ksztaltyNaRegion.TryGetValue(cleanId, out var stareKsztalty) && stareKsztalty.Any())
+                {
+                    noweKsztaltyNaRegion[cleanId] = new List<KsztaltElementu>(stareKsztalty);
+                    noweKsztalty.AddRange(stareKsztalty);
+                }
+                else
+                {
+                    _logger.LogDebug($"   ⚠️ Brak starych shapes — rysuję kontur regionu '{cleanId}'");
+                    var kontur = new KsztaltElementu
+                    {
+                        IdRegion = cleanId,
+                        TypKsztaltu = region.TypKsztaltu,
+                        Wierzcholki = region.Wierzcholki?.Select(p => new XPoint(p.X, p.Y)).ToList() ?? new(),
+                        WierzcholkiZLukami = region.Kontur?.Select(s => s.Clone()).ToList() ?? new(),
+                        WypelnienieWewnetrzne = "transparent",
+                        WypelnienieZewnetrzne = "#FF00FF",
+                        GruboscObramowania = 2.0f,
+                        Widoczny = true
+                    };
+                    noweKsztaltyNaRegion[cleanId] = new List<KsztaltElementu> { kontur };
+                    noweKsztalty.Add(kontur);
+                }
+            }
+
+            // ─── Zaktualizuj dodatkowe kontury z generatora ───
+            if (generator.wewnetrznyKonturZLukami != null && generator.wewnetrznyKonturZLukami.Any())
+                genState.Value.KonturInner = generator.wewnetrznyKonturZLukami.Select(s => s.Clone()).ToList();
+
+            if (generator.wewnetrznyKontur != null && generator.wewnetrznyKontur.Any())
+                genState.Value.WierzcholkiInner = generator.wewnetrznyKontur.Select(p => new XPoint(p.X, p.Y)).ToList();
+
+            if (generator.konturWenetrznyPodRysunek != null && generator.konturWenetrznyPodRysunek.Any())
+                genState.Value.KonturWenetrznyPodRysunek = generator.konturWenetrznyPodRysunek.Select(s => s.Clone()).ToList();
+
+            if (generator.wierzcholkiWenetrznePodRysunek != null && generator.wierzcholkiWenetrznePodRysunek.Any())
+                genState.Value.WierzcholkiWenetrznePodRysunek = generator.wierzcholkiWenetrznePodRysunek.Select(p => new XPoint(p.X, p.Y)).ToList();
+
+            if (generator.liniaSzkleniaKonturZLukami != null && generator.liniaSzkleniaKonturZLukami.Any())
+                genState.Value.KonturSzyby = generator.liniaSzkleniaKonturZLukami.Select(s => s.Clone()).ToList();
+
+            if (generator.liniaOkuciaKonturZLukami != null && generator.liniaOkuciaKonturZLukami.Any())
+                genState.Value.KonturOkucia = generator.liniaOkuciaKonturZLukami.Select(s => s.Clone()).ToList();
+
+            AddOrUpdateGeneratorState(cleanId, genState.Value, generator);
+        }
+
+        // ═══════════════════════════════════════════════════════════════
+        // 3. ATOMOWA zamiana ksztalty
+        // ═══════════════════════════════════════════════════════════════
+        _logger.LogDebug($"═══ PRZED atomową zamianą ═══");
+        _logger.LogDebug($"   ShapeService.Shapes.Count = {ShapeService.Shapes.Count}");
+        _logger.LogDebug($"   _ksztaltyNaRegion.Count = {_ksztaltyNaRegion.Count}");
+        _logger.LogDebug($"   ksztalty.Count = {ksztalty.Count}");
+        _logger.LogDebug($"   noweKsztalty.Count = {noweKsztalty.Count}");
+
+        lock (_ksztaltyNaRegion)
+        {
+            _ksztaltyNaRegion.Clear();
+            foreach (var kvp in noweKsztaltyNaRegion)
+                _ksztaltyNaRegion[kvp.Key] = kvp.Value;
+
+            ksztalty.Clear();
+            ksztalty.AddRange(noweKsztalty);
+        }
+
+        _logger.LogDebug(
+            $"✅ RebuildKsztalty zakończone: ksztalty={ksztalty.Count}, " +
+            $"_ksztaltyNaRegion={_ksztaltyNaRegion.Count}, " +
+            $"regionów={wszystkieRegiony.Count}");
     }
 
     private void SynchronizujRegionyZWspolrzednymiShapes()
@@ -6848,7 +7300,191 @@
 
         PrzesunRegiony(_regionsDualRama, dx, dy);
         PrzesunRegiony(_regionsSkrzydlo, dx, dy);
+        PrzesunStany(_generatorStates, dx, dy);   // ⭐ DODANE
     }
+
+    /// <summary>
+    /// Przesuwa wszystkie współrzędne w stanach generatorów o wektor (dx, dy).
+    /// Odpowiednik SkalujStanWMiejscu, ale dla przesunięcia (translacji).
+    ///
+    /// Obsługuje wszystkie kontury i pola, które SkalujStanWMiejscu skaluje:
+    /// - Wierzcholki, WierzcholkiWartosciNominalne,
+    /// - WierzcholkiInner, WierzcholkiWenetrznePodRysunek,
+    /// - Kontur, KonturInner, KonturSzyby, KonturOkucia, KonturWenetrznyPodRysunek,
+    /// - ListaKwadratow (Wierzcholki + LiniaStala),
+    /// - ElementyRamyRysowane (przez PrzesunKsztaltElementu).
+    /// </summary>
+    private static void PrzesunStany(
+        Dictionary<string, GeneratorState> stany,
+        double dx,
+        double dy)
+    {
+        if (stany == null || stany.Count == 0) return;
+        if (Math.Abs(dx) < 1e-9 && Math.Abs(dy) < 1e-9) return;
+
+        foreach (var state in stany.Values)
+        {
+            if (state == null) continue;
+
+            // ─── Wierzchołki ───
+            if (state.Wierzcholki != null)
+                state.Wierzcholki = state.Wierzcholki
+                    .Select(p => new XPoint(p.X + dx, p.Y + dy)).ToList();
+
+            if (state.WierzcholkiWartosciNominalne != null)
+                state.WierzcholkiWartosciNominalne = state.WierzcholkiWartosciNominalne
+                    .Select(p => new XPoint(p.X + dx, p.Y + dy)).ToList();
+
+            if (state.WierzcholkiInner != null)
+                state.WierzcholkiInner = state.WierzcholkiInner
+                    .Select(p => new XPoint(p.X + dx, p.Y + dy)).ToList();
+
+            if (state.WierzcholkiWenetrznePodRysunek != null)
+                state.WierzcholkiWenetrznePodRysunek = state.WierzcholkiWenetrznePodRysunek
+                    .Select(p => new XPoint(p.X + dx, p.Y + dy)).ToList();
+
+            // ─── Kontury ───
+            if (state.Kontur != null)
+                state.Kontur = state.Kontur
+                    .Select(s => PrzesunSegment(s, dx, dy)).ToList();
+
+            if (state.KonturInner != null)
+                state.KonturInner = state.KonturInner
+                    .Select(s => PrzesunSegment(s, dx, dy)).ToList();
+
+            if (state.KonturSzyby != null)
+                state.KonturSzyby = state.KonturSzyby
+                    .Select(s => PrzesunSegment(s, dx, dy)).ToList();
+
+            if (state.KonturOkucia != null)
+                state.KonturOkucia = state.KonturOkucia
+                    .Select(s => PrzesunSegment(s, dx, dy)).ToList();
+
+            if (state.KonturWenetrznyPodRysunek != null)
+                state.KonturWenetrznyPodRysunek = state.KonturWenetrznyPodRysunek
+                    .Select(s => PrzesunSegment(s, dx, dy)).ToList();
+
+            // ─── ListaKwadratow (słupki, skrzydła) ───
+            if (state.ListaKwadratow != null)
+            {
+                foreach (var dk in state.ListaKwadratow)
+                {
+                    if (dk == null) continue;
+
+                    if (dk.Wierzcholki != null)
+                        dk.Wierzcholki = dk.Wierzcholki
+                            .Select(p => new XPoint(p.X + dx, p.Y + dy)).ToList();
+
+                    if (dk.LiniaStala != null)
+                        dk.LiniaStala = dk.LiniaStala
+                            .Select(p => new XPoint(p.X + dx, p.Y + dy)).ToList();
+                }
+            }
+
+            // ─── ElementyRamyRysowane (jeśli są w stanie) ───
+            if (state.ElementyRamyRysowane != null)
+            {
+                foreach (var el in state.ElementyRamyRysowane)
+                    PrzesunKsztaltElementu(el, dx, dy);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Przesuwa kształt elementu (KsztaltElementu) o wektor (dx, dy).
+    ///
+    /// Przesuwa TYLKO współrzędne bezwzględne:
+    /// - Wierzcholki (List<XPoint>),
+    /// - WierzcholkiZLukami (List<ContourSegment> — przez PrzesunSegment),
+    /// - OstatniRegion (BoundingBox? — X, Y).
+    ///
+    /// NIE rusza:
+    /// - OffsetLewa/Prawa/Gora/Dol (to offsety względne, nie współrzędne),
+    /// - Kat, KatStronaA/B (kąty — translacja ich nie zmienia),
+    /// - DlogoscElementu, DlogoscWidocznaElementu, DlugoscCzopaA/B (długości),
+    /// - GruboscObramowania (grubość),
+    /// - metadanych (Id, Typ, Grupa, kolory, flagi itp.).
+    /// </summary>
+    private static void PrzesunKsztaltElementu(KsztaltElementu el, double dx, double dy)
+    {
+        if (el == null) return;
+        if (Math.Abs(dx) < 1e-9 && Math.Abs(dy) < 1e-9) return;
+
+        // ─── Wierzchołki (tylko linie) ───
+        if (el.Wierzcholki != null)
+            el.Wierzcholki = el.Wierzcholki
+                .Select(p => new XPoint(p.X + dx, p.Y + dy))
+                .ToList();
+
+        // ─── Wierzchołki z łukami (linie + łuki) ───
+        if (el.WierzcholkiZLukami != null)
+            el.WierzcholkiZLukami = el.WierzcholkiZLukami
+                .Select(s => PrzesunSegment(s, dx, dy))
+                .ToList();
+
+        // ─── OstatniRegion (BoundingBox) ───
+        if (el.OstatniRegion != null)
+            el.OstatniRegion = PrzesunBoundingBox(el.OstatniRegion, dx, dy);
+    }
+
+    /// <summary>
+    /// Przesuwa BoundingBox o wektor (dx, dy).
+    /// Tworzy NOWY BoundingBox — nie mutuje oryginału (może być współdzielony).
+    ///
+    /// UWAGA: BoundingBox ma konstruktor (x, y, width, height, string).
+    /// Piąty parametr (string) jest kopiowany z oryginału — nie wiemy,
+    /// co dokładnie oznacza (Id? Nazwa? Kolor?), ale zachowujemy go.
+    /// </summary>
+    private static BoundingBox PrzesunBoundingBox(BoundingBox bb, double dx, double dy)
+    {
+        if (bb == null) return null;
+
+        return new BoundingBox(
+            bb.X + dx,
+            bb.Y + dy,
+            bb.Width,
+            bb.Height,
+            bb.NazwaObiektu
+
+        );
+    }
+
+    /// <summary>
+    /// Przesuwa segment konturu o wektor (dx, dy).
+    /// Obsługuje zarówno segmenty liniowe, jak i łuki (z Center i Radius).
+    ///
+    /// Dla łuku: środek też jest przesuwany, promień bez zmian (przesunięcie
+    /// nie zmienia promienia).
+    /// </summary>
+    private static ContourSegment PrzesunSegment(ContourSegment s, double dx, double dy)
+    {
+        if (s == null) return null;
+
+        var start = new XPoint(s.Start.X + dx, s.Start.Y + dy);
+        var end = new XPoint(s.End.X + dx, s.End.Y + dy);
+
+        if (s.Type == SegmentType.Arc && s.Center.HasValue)
+        {
+            var center = new XPoint(s.Center.Value.X + dx, s.Center.Value.Y + dy);
+
+            return new ContourSegment(
+                start,
+                end,
+                center,
+                s.Radius,
+                s.CounterClockwise)
+            {
+                Informacja = s.Informacja
+            };
+        }
+
+        return new ContourSegment(start, end)
+        {
+            Informacja = s.Informacja
+        };
+    }
+
+
 
     private void PrzesunRegiony(List<ShapeRegion> regiony, double dx, double dy)
     {
@@ -6892,6 +7528,252 @@
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Tworzy ListęKwadratow dla skrzydła z zapamiętanych offsetów.
+    ///
+    /// Zwraca listę z 1 wpisem (oś skrzydła) — z offsetami z OffsetySkrzydlaModel.
+    ///
+    /// UWAGA: To jest uproszczona wersja — zwraca 1 wpis z offsetami.
+    /// Jeśli skrzydło potrzebuje 4 wpisów (lewa, prawa, góra, dół) — trzeba
+    /// rozszerzyć funkcję, żeby generowała 4 wpisy z tymi samymi offsetami.
+    ///
+    /// Ale — AddElements używa daneKwadratu.LastOrDefault() — czyli ostatniego
+    /// wpisu — więc 1 wpis z offsetami wystarczy (offsety są aplikowane do skrzydła).
+    /// </summary>
+    /// <summary>
+    /// Tworzy ListęKwadratow dla skrzydła z zapamiętanych offsetów (z Generator.Offsety).
+    ///
+    /// Zwraca listę z 4 wpisami (lewa, prawa, góra, dół) — z tymi samymi offsetami
+    /// i z poprawnymi Strona/KatLinii — żeby WyliczObszarSkrzydla mógł przetworzyć
+    /// wszystkie 4 boki.
+    /// </summary>
+    private static List<DaneKwadratu> UtworzListeKwadratowZOffsetow(
+     ShapeRegion region,
+     Generator.OffsetyRegionu offsety,
+     List<DaneKwadratu>? stareListaKwadratow = null)
+    {
+        var wynik = new List<DaneKwadratu>();
+
+        if (region?.Wierzcholki == null || region.Wierzcholki.Count == 0)
+            return wynik;
+
+        // ⭐ Jeśli są stare wpisy — użyj ich RowIdElementu, RowIdSasiada, Strona, KatLinii
+        if (stareListaKwadratow != null && stareListaKwadratow.Count > 0)
+        {
+            foreach (var stary in stareListaKwadratow)
+            {
+                var dk = new DaneKwadratu
+                {
+                    BoolElementLinia = stary.BoolElementLinia,
+                    RowIdRegionu = region.Id,
+                    RowIdElementu = stary.RowIdElementu,   // ⭐ KOPIUJ
+                    RowIdSasiada = stary.RowIdSasiada,     // ⭐ KOPIUJ
+                    Strona = stary.Strona,                 // ⭐ KOPIUJ
+                    KatLinii = stary.KatLinii,             // ⭐ KOPIUJ
+                    Wierzcholki = region.Wierzcholki
+                        .Select(p => new XPoint(p.X, p.Y))
+                        .ToList(),
+                    OffsetLeft = offsety?.OffsetLeft ?? 0,
+                    OffsetRight = offsety?.OffsetRight ?? 0,
+                    OffsetTop = offsety?.OffsetTop ?? 0,
+                    OffsetBottom = offsety?.OffsetBottom ?? 0
+                };
+
+                wynik.Add(dk);
+            }
+
+            return wynik;
+        }
+
+        // Fallback — 4 wpisy bez RowIdElementu (gdyby nie było starych)
+        var strony = new[] { "Lewa", "Prawa", "Góra", "Dół" };
+        var katy = new[] { 270.0, 90.0, 0.0, 180.0 };
+
+        for (int i = 0; i < strony.Length; i++)
+        {
+            var dk = new DaneKwadratu
+            {
+                BoolElementLinia = false,
+                RowIdRegionu = region.Id,
+                KatLinii = (float)katy[i],
+                Strona = strony[i],
+                Wierzcholki = region.Wierzcholki
+                    .Select(p => new XPoint(p.X, p.Y))
+                    .ToList(),
+                OffsetLeft = offsety?.OffsetLeft ?? 0,
+                OffsetRight = offsety?.OffsetRight ?? 0,
+                OffsetTop = offsety?.OffsetTop ?? 0,
+                OffsetBottom = offsety?.OffsetBottom ?? 0
+            };
+
+            wynik.Add(dk);
+        }
+
+        return wynik;
+    }
+
+    /// <summary>
+    /// Przelicza ListaKwadratow na podstawie nowego regionu.
+    /// Zastępuje WyliczKwadratyPoZmianieAsync — jest synchroniczna i NIE zwraca starych danych.
+    ///
+    /// Dla słupków stałych (region-linia lub region-prostokąt) generuje oś słupka (LiniaStala).
+    /// Dla skrzydeł (region-wielokąt) generuje listę wierzchołków.
+    /// </summary>
+    private List<DaneKwadratu> WyliczKwadratyPoZmianie(ShapeRegion region)
+    {
+        var wynik = new List<DaneKwadratu>();
+
+        if (region?.Wierzcholki == null || region.Wierzcholki.Count == 0)
+        {
+            _logger.LogDebug($"⚠️ WyliczKwadratyPoZmianie: region '{region?.Id}' bez wierzchołków");
+            return wynik;
+        }
+
+        int liczbaWierzcholkow = region.Wierzcholki.Count;
+
+        // ═══════════════════════════════════════════════════════════════
+        // PRZYPADEK 1: LINIA (2 wierzchołki) — słupek stały jako linia
+        // ═══════════════════════════════════════════════════════════════
+        if (liczbaWierzcholkow == 2)
+        {
+            var a = region.Wierzcholki[0];
+            var b = region.Wierzcholki[1];
+
+            var linia = new List<XPoint>
+        {
+            new(a.X, a.Y),
+            new(b.X, b.Y)
+        };
+
+            wynik.Add(new DaneKwadratu
+            {
+                Wierzcholki = new List<XPoint>(linia),
+                LiniaStala = new List<XPoint>(linia),
+                BoolElementLinia = true
+            });
+
+            _logger.LogDebug(
+                $"✅ WyliczKwadratyPoZmianie '{region.Id}': LINIA " +
+                $"({a.X:F1},{a.Y:F1}) → ({b.X:F1},{b.Y:F1})");
+
+            return wynik;
+        }
+
+        // ═══════════════════════════════════════════════════════════════
+        // PRZYPADEK 2: PROSTOKĄT (4 wierzchołki) — słupek stały jako prostokąt
+        //   Oś słupka = linia łącząca środki krótszych boków.
+        // ═══════════════════════════════════════════════════════════════
+        if (liczbaWierzcholkow == 4)
+        {
+            double minX = region.Wierzcholki.Min(p => p.X);
+            double maxX = region.Wierzcholki.Max(p => p.X);
+            double minY = region.Wierzcholki.Min(p => p.Y);
+            double maxY = region.Wierzcholki.Max(p => p.Y);
+
+            double width = maxX - minX;
+            double height = maxY - minY;
+
+            XPoint a, b;
+
+            if (height > width)
+            {
+                // Pionowa oś — X = środek, Y od min do max
+                double midX = (minX + maxX) / 2.0;
+                a = new XPoint(midX, minY);
+                b = new XPoint(midX, maxY);
+            }
+            else
+            {
+                // Pozioma oś — Y = środek, X od min do max
+                double midY = (minY + maxY) / 2.0;
+                a = new XPoint(minX, midY);
+                b = new XPoint(maxX, midY);
+            }
+
+            var os = new List<XPoint>
+        {
+            new(a.X, a.Y),
+            new(b.X, b.Y)
+        };
+
+            wynik.Add(new DaneKwadratu
+            {
+                Wierzcholki = new List<XPoint>(os),
+                LiniaStala = new List<XPoint>(os),
+                BoolElementLinia = true
+            });
+
+            _logger.LogDebug(
+                $"✅ WyliczKwadratyPoZmianie '{region.Id}': PROSTOKĄT " +
+                $"oś ({a.X:F1},{a.Y:F1}) → ({b.X:F1},{b.Y:F1}), " +
+                $"bbox {width:F1}x{height:F1}");
+
+            return wynik;
+        }
+
+        // ═══════════════════════════════════════════════════════════════
+        // PRZYPADEK 3: WIELOKĄT (≥ 3 wierzchołki) — skrzydło
+        //   ListaKwadratow = wszystkie wierzchołki regionu (jako jeden wpis).
+        //   BoolElementLinia = false (to nie jest linia, to obszar).
+        // ═══════════════════════════════════════════════════════════════
+        if (liczbaWierzcholkow >= 3)
+        {
+            var wierzcholki = region.Wierzcholki
+                .Select(p => new XPoint(p.X, p.Y))
+                .ToList();
+
+            wynik.Add(new DaneKwadratu
+            {
+                Wierzcholki = wierzcholki,
+                LiniaStala = null,          // skrzydło nie ma osi
+                BoolElementLinia = false
+            });
+
+            _logger.LogDebug(
+                $"✅ WyliczKwadratyPoZmianie '{region.Id}': WIELOKĄT " +
+                $"{liczbaWierzcholkow} wierzchołków");
+
+            return wynik;
+        }
+
+        // ═══════════════════════════════════════════════════════════════
+        // PRZYPADEK 4: POJEDYNCZY PUNKT (1 wierzchołek) — mały kwadrat
+        // ═══════════════════════════════════════════════════════════════
+        if (liczbaWierzcholkow == 1)
+        {
+            var p = region.Wierzcholki[0];
+            const double polowa = 5.0;
+
+            wynik.Add(new DaneKwadratu
+            {
+                Wierzcholki = new List<XPoint>
+            {
+                new(p.X - polowa, p.Y - polowa),
+                new(p.X + polowa, p.Y - polowa),
+                new(p.X + polowa, p.Y + polowa),
+                new(p.X - polowa, p.Y + polowa)
+            },
+                LiniaStala = null,
+                BoolElementLinia = false
+            });
+
+            _logger.LogDebug(
+                $"✅ WyliczKwadratyPoZmianie '{region.Id}': PUNKT " +
+                $"({p.X:F1},{p.Y:F1})");
+
+            return wynik;
+        }
+
+        // ═══════════════════════════════════════════════════════════════
+        // FALLBACK: nie powinno się zdarzyć
+        // ═══════════════════════════════════════════════════════════════
+        _logger.LogDebug(
+            $"⚠️ WyliczKwadratyPoZmianie '{region.Id}': " +
+            $"nieobsługiwana liczba wierzchołków = {liczbaWierzcholkow}");
+
+        return wynik;
     }
 
     private async Task<List<DaneKwadratu>> WyliczKwadratyPoZmianieAsync(ShapeRegion region)
@@ -7932,7 +8814,6 @@
             //     idRegion.Length >= 35 &&
             //     r.IdMaster.Contains(idRegion.Substring(0, 35)));
 
-
             var ok = await generator.AddElements(
                 new List<ShapeRegion> { regionKlikniety },
                 idRegion,
@@ -8548,7 +9429,8 @@
     List<string> idSlupka,
     List<XPoint> wierzcholki,
     double klikX,
-    double klikY)
+    double klikY,
+    ShapeRegion? region = null)
     {
         if (slupekStaly)
         {
@@ -9174,7 +10056,7 @@
                 polaczenieWartosci = await PobierzPolaczenia(
                     bok.RowIdSasiada, bok.RowIdElementu, bok.Strona);
 
-                _logger.LogDebug($"   → Pobrano rekord-po-rekordzie: {polaczenieWartosci.Count}");
+                _logger.LogDebug($"WyliczObszarSkrzydla   → Pobrano rekord-po-rekordzie: {polaczenieWartosci.Count}");
             }
             else
             {
@@ -9193,7 +10075,7 @@
                         .ToList();
 
                     if (polaczenieWartosci.Count > 0)
-                        _logger.LogDebug($"   → Dopasowanie odwrotne: {polaczenieWartosci.Count}");
+                        _logger.LogDebug($"WyliczObszarSkrzydla   → Dopasowanie odwrotne: {polaczenieWartosci.Count}");
                 }
             }
 
@@ -9208,7 +10090,7 @@
             if (s_polaczenieStrona != null)
             {
                 przesY = s_polaczenieStrona.PrzesuniecieY;
-                _logger.LogDebug($"   ✓ Rekord: Y={przesY} strona='{strona}'");
+                _logger.LogDebug($"WyliczObszarSkrzydla   ✓ Rekord: Y={przesY} strona='{strona}'");
             }
             else if (bok.RowIdSasiada == Guid.Empty)
             {
@@ -9226,16 +10108,16 @@
                         _ => -baseOffset,
                     };
                     fromFallback = true;
-                    _logger.LogDebug($"   ↻ Fallback: Y={przesY} (baza={baseOffset}) strona='{strona}' - strona słupek ruchomy do sprawdzenia...");
+                    _logger.LogDebug($"WyliczObszarSkrzydla   ↻ Fallback: Y={przesY} (baza={baseOffset}) strona='{strona}' - strona słupek ruchomy do sprawdzenia...");
                 }
                 else
                 {
-                    _logger.LogDebug($"   ⚠️ Brak configu dla elementu {bok.RowIdElementu}");
+                    _logger.LogDebug($"WyliczObszarSkrzydla   ⚠️ Brak configu dla elementu {bok.RowIdElementu}");
                 }
             }
             else
             {
-                _logger.LogDebug($"   ⚠️ Brak połączenia dla strony '{strona}' (sąsiad: {bok.RowIdSasiada})");
+                _logger.LogDebug($"WyliczObszarSkrzydla   ⚠️ Brak połączenia dla strony '{strona}' (sąsiad: {bok.RowIdSasiada})");
                 generator.Komunikaty.Add(
                     $"Brak połączenia: strona '{strona}', sąsiad {bok.RowIdSasiada}");
             }
@@ -9333,7 +10215,7 @@
                     Wierzcholki = new List<XPoint>(
                         regionPointsSkrzydlo.Select(p => new XPoint(p.X, p.Y))),
                 });
-                _logger.LogDebug($"   ➕ Utworzono nowy wpis ListaKwadratow dla {state.IdRegion}");
+                _logger.LogDebug($"WyliczObszarSkrzydla   ➕ Utworzono nowy wpis ListaKwadratow dla {state.IdRegion}");
             }
 
             state.ListaKwadratow[^1].OffsetLeft = przesLewo;

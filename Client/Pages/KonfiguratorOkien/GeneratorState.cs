@@ -53,6 +53,16 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
 
         public PakietSzybowy? SzybyNaRegion { get; set; }
 
+        public OffsetySkrzydlaModel? OffsetySkrzydla { get; set; }
+
+        public class OffsetySkrzydlaModel
+        {
+            public double OffsetLeft { get; set; }
+            public double OffsetRight { get; set; }
+            public double OffsetTop { get; set; }
+            public double OffsetBottom { get; set; }
+        }
+
         public GeneratorState Clone()
         {
             return new GeneratorState
@@ -78,194 +88,29 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
                     .Select(p => new XPoint(p.X, p.Y))
                     .ToList(),
 
-                Kontur = this.Kontur?
-                    .Select(c =>
-                    {
-                        if (c.Type == SegmentType.Arc)
-                        {
-                            // Użyj konstruktora dla łuku
-                            var segement = new ContourSegment(
-                                new XPoint(c.Start.X, c.Start.Y),
-                                new XPoint(c.End.X, c.End.Y),
-                                c.Center.HasValue ? new XPoint(c.Center.Value.X, c.Center.Value.Y) : (XPoint?)null,
-                                c.Radius,
-                                c.CounterClockwise
-                            );
-
-                            segement.Informacja = c.Informacja; // Skopiuj dodatkową informację
-
-                            return segement;
-
-                        }
-                        else
-                        {
-                            // Użyj konstruktora dla linii
-                            var segement = new ContourSegment(
-                                new XPoint(c.Start.X, c.Start.Y),
-                                new XPoint(c.End.X, c.End.Y)
-                            );
-
-                            segement.Informacja = c.Informacja; // Skopiuj dodatkową informację
-
-                            return segement;
-                        }
-                    })
-                    .ToList(),
-
-                KonturInner = this.KonturInner?
-                    .Select(c =>
-                    {
-                        if (c.Type == SegmentType.Arc)
-                        {
-                            // Użyj konstruktora dla łuku
-                            var segement = new ContourSegment(
-                                new XPoint(c.Start.X, c.Start.Y),
-                                new XPoint(c.End.X, c.End.Y),
-                                c.Center.HasValue ? new XPoint(c.Center.Value.X, c.Center.Value.Y) : (XPoint?)null,
-                                c.Radius,
-                                c.CounterClockwise
-                            );
-
-                            segement.Informacja = c.Informacja; // Skopiuj dodatkową informację
-
-                            return segement;
-
-                        }
-                        else
-                        {
-                            // Użyj konstruktora dla linii
-                            var segement = new ContourSegment(
-                                new XPoint(c.Start.X, c.Start.Y),
-                                new XPoint(c.End.X, c.End.Y)
-                            );
-
-                            segement.Informacja = c.Informacja; // Skopiuj dodatkową informację
-
-                            return segement;
-                        }
-                    })
-                    .ToList(),
-
-                KonturOkucia = this.KonturOkucia?
-                    .Select(c =>
-                    {
-                        if (c.Type == SegmentType.Arc)
-                        {
-                            // Użyj konstruktora dla łuku
-                            var segement = new ContourSegment(
-                                new XPoint(c.Start.X, c.Start.Y),
-                                new XPoint(c.End.X, c.End.Y),
-                                c.Center.HasValue ? new XPoint(c.Center.Value.X, c.Center.Value.Y) : (XPoint?)null,
-                                c.Radius,
-                                c.CounterClockwise
-                            );
-
-                            segement.Informacja = c.Informacja; // Skopiuj dodatkową informację
-
-                            return segement;
-
-                        }
-                        else
-                        {
-                            // Użyj konstruktora dla linii
-                            var segement = new ContourSegment(
-                                new XPoint(c.Start.X, c.Start.Y),
-                                new XPoint(c.End.X, c.End.Y)
-                            );
-
-                            segement.Informacja = c.Informacja; // Skopiuj dodatkową informację
-
-                            return segement;
-                        }
-                    })
-                    .ToList(),
-
-                KonturSzyby = this.KonturSzyby?
-                    .Select(c =>
-                    {
-                        if (c.Type == SegmentType.Arc)
-                        {
-                            // Użyj konstruktora dla łuku
-                            var segement = new ContourSegment(
-                                new XPoint(c.Start.X, c.Start.Y),
-                                new XPoint(c.End.X, c.End.Y),
-                                c.Center.HasValue ? new XPoint(c.Center.Value.X, c.Center.Value.Y) : (XPoint?)null,
-                                c.Radius,
-                                c.CounterClockwise
-                            );
-
-                            segement.Informacja = c.Informacja; // Skopiuj dodatkową informację
-
-                            return segement;
-
-                        }
-                        else
-                        {
-                            // Użyj konstruktora dla linii
-                            var segement = new ContourSegment(
-                                new XPoint(c.Start.X, c.Start.Y),
-                                new XPoint(c.End.X, c.End.Y)
-                            );
-
-                            segement.Informacja = c.Informacja; // Skopiuj dodatkową informację
-
-                            return segement;
-                        }
-                    })
-                    .ToList(),
-
-                KonturWenetrznyPodRysunek = this.KonturWenetrznyPodRysunek?
-                    .Select(c =>
-                    {
-                        if (c.Type == SegmentType.Arc)
-                        {
-                            // Użyj konstruktora dla łuku
-                            var segement = new ContourSegment(
-                                new XPoint(c.Start.X, c.Start.Y),
-                                new XPoint(c.End.X, c.End.Y),
-                                c.Center.HasValue ? new XPoint(c.Center.Value.X, c.Center.Value.Y) : (XPoint?)null,
-                                c.Radius,
-                                c.CounterClockwise
-                            );
-
-                            segement.Informacja = c.Informacja; // Skopiuj dodatkową informację
-
-                            return segement;
-
-                        }
-                        else
-                        {
-                            // Użyj konstruktora dla linii
-                            var segement = new ContourSegment(
-                                new XPoint(c.Start.X, c.Start.Y),
-                                new XPoint(c.End.X, c.End.Y)
-                            );
-
-                            segement.Informacja = c.Informacja; // Skopiuj dodatkową informację
-
-                            return segement;
-                        }
-                    })
-                    .ToList(),
+                Kontur = this.Kontur?.Select(CloneContourSegment).ToList(),
+                KonturInner = this.KonturInner?.Select(CloneContourSegment).ToList(),
+                KonturOkucia = this.KonturOkucia?.Select(CloneContourSegment).ToList(),
+                KonturSzyby = this.KonturSzyby?.Select(CloneContourSegment).ToList(),
+                KonturWenetrznyPodRysunek = this.KonturWenetrznyPodRysunek?.Select(CloneContourSegment).ToList(),
 
                 RowIdSystemu = this.RowIdSystemu,
                 RowIdModelu = this.RowIdModelu,
-                MVCKonfModelu = this.MVCKonfModelu,
-                WybranyModel = this.WybranyModel,
+                MVCKonfModelu = this.MVCKonfModelu,          // ⚠️ kopia referencji (OK, jeśli immutable)
+                WybranyModel = this.WybranyModel,            // ⚠️ kopia referencji (OK, jeśli immutable)
                 WybranyKsztalt = this.WybranyKsztalt,
                 LinieDzielace = this.LinieDzielace,
                 CzyElementJestRama = this.CzyElementJestRama,
-                Generator = this.Generator,
+                Generator = this.Generator,                  // ⚠️ kopia referencji (OK, jeśli immutable)
 
                 SlupekRuchomyPoLewejStronie = this.SlupekRuchomyPoLewejStronie,
                 SlupekRuchomyPoPrawejStronie = this.SlupekRuchomyPoPrawejStronie,
-
 
                 IdMaster = this.IdMaster,
                 TypKsztaltu = this.TypKsztaltu,
                 Rama = this.Rama,
 
-                SzybyNaRegion = this.SzybyNaRegion,
+                SzybyNaRegion = this.SzybyNaRegion,          // ⚠️ kopia referencji (OK, jeśli immutable)
 
                 ListaKwadratow = this.ListaKwadratow?
                     .Select(q => q.Clone())
@@ -277,8 +122,53 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
 
                 ElementyRamyRysowane = this.ElementyRamyRysowane?
                     .Select(e => e.Clone())
-                    .ToList() ?? new List<KsztaltElementu>()
+                    .ToList() ?? new List<KsztaltElementu>(),
+
+                OffsetySkrzydla = this.OffsetySkrzydla != null
+                ? new OffsetySkrzydlaModel
+                {
+                    OffsetLeft = this.OffsetySkrzydla.OffsetLeft,
+                    OffsetRight = this.OffsetySkrzydla.OffsetRight,
+                    OffsetTop = this.OffsetySkrzydla.OffsetTop,
+                    OffsetBottom = this.OffsetySkrzydla.OffsetBottom
+                }
+                : null,
             };
+        }
+
+        /// <summary>
+        /// Klonuje pojedynczy ContourSegment — z jawnym kopiowaniem Type i IsArcFragment.
+        /// </summary>
+        private static ContourSegment CloneContourSegment(ContourSegment c)
+        {
+            if (c == null) return null;
+
+            ContourSegment segement;
+
+            if (c.Type == SegmentType.Arc)
+            {
+                segement = new ContourSegment(
+                    new XPoint(c.Start.X, c.Start.Y),
+                    new XPoint(c.End.X, c.End.Y),
+                    c.Center.HasValue ? new XPoint(c.Center.Value.X, c.Center.Value.Y) : (XPoint?)null,
+                    c.Radius,
+                    c.CounterClockwise
+                );
+            }
+            else
+            {
+                segement = new ContourSegment(
+                    new XPoint(c.Start.X, c.Start.Y),
+                    new XPoint(c.End.X, c.End.Y)
+                );
+            }
+
+            // ⭐ Jawne kopiowanie pól, których konstruktor NIE ustawia automatycznie
+            segement.Type = c.Type;
+            segement.IsArcFragment = c.IsArcFragment;
+            segement.Informacja = c.Informacja;
+
+            return segement;
         }
 
     }

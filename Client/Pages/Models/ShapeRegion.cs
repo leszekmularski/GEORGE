@@ -41,6 +41,16 @@ namespace GEORGE.Client.Pages.Models
 
         public string? IdRegionuPonizej { get; set; } = "WARSTWA-ZERO";
 
+        public OffsetyRegionu? Offsety { get; set; }
+
+        public class OffsetyRegionu
+        {
+            public double OffsetLeft { get; set; }
+            public double OffsetRight { get; set; }
+            public double OffsetTop { get; set; }
+            public double OffsetBottom { get; set; }
+        }
+
         // 🔥 NOWE WŁAŚCIWOŚCI DO POBRANIA KĄTA LINII
 
         /// <summary>
