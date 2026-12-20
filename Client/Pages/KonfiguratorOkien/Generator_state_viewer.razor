@@ -791,6 +791,46 @@
             max-height: 350px;
             height: auto;
         }
+
+    .offset-edit-value {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        cursor: pointer;
+        padding: 3px 8px;
+        border-radius: 5px;
+        border-bottom: 1px dashed #888;
+        transition: all 0.2s ease;
+    }
+
+        .offset-edit-value:hover {
+            background: rgba(13, 110, 253, 0.12);
+            color: #0d6efd;
+        }
+
+    .offset-edit-icon {
+        font-size: 12px;
+        opacity: 0.5;
+    }
+
+    .offset-edit-value:hover .offset-edit-icon {
+        opacity: 1;
+    }
+
+    .offset-edit-input {
+        width: 90px;
+        padding: 3px 6px;
+        border: 1px solid #0d6efd;
+        border-radius: 5px;
+        text-align: right;
+        font-size: inherit;
+        outline: none;
+        background: transparent;
+    }
+
+        .offset-edit-input:focus {
+            box-shadow: 0 0 0 2px rgba(13, 110, 253, 0.15);
+        }
 </style>
 
 <div class="container-fluid py-3">
@@ -1648,7 +1688,7 @@
                 <div class="card-body p-0">
                     <div class="json-toolbar px-3 py-2 d-flex justify-content-between align-items-center"
                          style="background-color: @(ciemnyMotyw ? "#2d2d2d" : "#f8f9fa");
-                                                                                                        border-bottom: 1px solid @(ciemnyMotyw ? "#444" : "#dee2e6");">
+                                                                                                                border-bottom: 1px solid @(ciemnyMotyw ? "#444" : "#dee2e6");">
                         <div class="d-flex align-items-center gap-3">
                             <span class="@(ciemnyMotyw ? "text-light" : "text-dark") fw-semibold">
                                 <i class="bi bi-layout-split me-1"></i> Widok szczegółowy
@@ -1688,8 +1728,8 @@
                     <div class="json-content @(rozwinJson ? "expanded" : "")"
                          @key="aktywnaZakladka"
                          style="max-height: @(rozwinJson ? "80vh" : "500px");
-                                    background-color: @(ciemnyMotyw ? "#1e1e1e" : "#ffffff") !important;
-                                    padding: 20px;">
+                                            background-color: @(ciemnyMotyw ? "#1e1e1e" : "#ffffff") !important;
+                                            padding: 20px;">
 
                         @if (aktywnaZakladka == 0 && wybranyStan?.ListaKwadratow != null)
                         {
@@ -1764,6 +1804,40 @@
                                                         <div class="property"><span class="property-label">RowId Sąsiada strona B:</span><span class="property-value">@kwadrat.RowIdSasiadaStronaB</span></div>
                                                         <div class="property"><span class="property-label">Sąsiad jest słupkiem strona A:</span><span class="property-value">@kwadrat.SasiadSlupekStronaA</span></div>
                                                         <div class="property"><span class="property-label">Sąsiad jest słupkiem strona B:</span><span class="property-value">@kwadrat.SasiadSlupekStronaB</span></div>
+
+                                                        <div class="property">
+                                                            <span class="property-label">
+                                                                Offset @GetStronaIcon(kwadrat.Strona) @kwadrat.Strona:
+                                                            </span>
+
+                                                            <span class="property-value">
+
+                                                                @if (CzyEdytujeOffset(kwadrat, GetStronaKey(kwadrat.Strona)))
+                                                                {
+                                                                    <input type="number"
+                                                                           step="0.1"
+                                                                           class="offset-edit-input"
+                                                                           @bind="WartoscOffsetu"
+                                                                           @bind:event="oninput"
+                                                                           @onkeydown="ObsluzKlawiszOffsetu"
+                                                                           @onblur="ZapiszEdycjeOffset"
+                                                                           autofocus />
+                                                                }
+                                                                else
+                                                                {
+                                                                    <span class="offset-edit-value"
+                                                                          title="Kliknij, aby edytować wartość"
+                                                                          @onclick="() => RozpocznijEdycjeOffset(kwadrat, GetStronaKey(kwadrat.Strona))">
+
+                                                                        @GetOffsetForStrona(kwadrat)
+
+                                                                        <span class="offset-edit-icon">✎</span>
+                                                                    </span>
+                                                                }
+
+                                                            </span>
+                                                        </div>
+
                                                         <div class="property mt-3">
 
                                                             <button class="btn btn-outline-primary btn-sm"
@@ -2243,7 +2317,7 @@
                                      style="padding:0;background-color:transparent;border:0;will-change:transform;transform:translateZ(0)">
                                     <canvas id="contour-canvas-5"
                                             style="width:100%; height:min(600px,70vh); display:block; border-radius:8px;
-                                                        border:1px solid @(ciemnyMotyw ? "#444" : "#ccc");"></canvas>
+                                                                    border:1px solid @(ciemnyMotyw ? "#444" : "#ccc");"></canvas>
                                     @if (pokazLegende)
                                     {
                                         @RenderSegmentLegend(wybranyStan.Kontur, "Kontur zewnętrzny", "#0d6efd", position: "top-right")
@@ -2303,7 +2377,7 @@
                                      style="padding:0;background-color:transparent;border:0;will-change:transform;transform:translateZ(0)">
                                     <canvas id="contour-canvas-6"
                                             style="width:100%; height:min(600px,70vh); display:block; border-radius:8px;
-                                                                                                                           border:1px solid @(ciemnyMotyw ? "#444" : "#ccc");"></canvas>
+                                                                                                                                       border:1px solid @(ciemnyMotyw ? "#444" : "#ccc");"></canvas>
                                     @if (pokazLegende)
                                     {
                                         @RenderSegmentLegend(wybranyStan.Kontur, "Kontur zewnętrzny", "#0d6efd", position: "top-right")
@@ -2370,7 +2444,7 @@
                                      style="padding:0;background-color:transparent;border:0;will-change:transform;transform:translateZ(0)">
                                     <canvas id="contour-canvas-7"
                                             style="width:100%; height:min(600px,70vh); display:block; border-radius:8px;
-                                                                                                                           border:1px solid @(ciemnyMotyw ? "#444" : "#ccc");"></canvas>
+                                                                                                                                       border:1px solid @(ciemnyMotyw ? "#444" : "#ccc");"></canvas>
                                     @if (pokazLegende)
                                     {
                                         @RenderSegmentLegend(wybranyStan.Kontur, "Kontur zewnętrzny", "#0d6efd", position: "top-right")
@@ -2434,7 +2508,7 @@
                                      style="padding:0;background-color:transparent;border:0;will-change:transform;transform:translateZ(0)">
                                     <canvas id="contour-canvas-8"
                                             style="width:100%; height:min(600px,70vh); display:block; border-radius:8px;
-                                                        border:1px solid @(ciemnyMotyw ? "#444" : "#ccc");"></canvas>
+                                                                    border:1px solid @(ciemnyMotyw ? "#444" : "#ccc");"></canvas>
                                     @if (pokazLegende)
                                     {
                                         @RenderSegmentLegend(wybranyStan.Kontur, "Kontur zewnętrzny", "#0d6efd", position: "top-right")
@@ -2455,7 +2529,7 @@
                 <div class="card-body p-0">
                     <div class="json-toolbar px-3 py-2 d-flex justify-content-between align-items-center"
                          style="background-color: @(ciemnyMotyw ? "#2d2d2d" : "#f8f9fa");
-                                                                                                    border-bottom: 1px solid @(ciemnyMotyw ? "#444" : "#dee2e6");">
+                                                                                                            border-bottom: 1px solid @(ciemnyMotyw ? "#444" : "#dee2e6");">
                         <div class="d-flex align-items-center gap-3">
                             <div class="form-check form-switch mb-0">
                                 <input class="form-check-input" type="checkbox" @bind="zawijajTekst" />
@@ -2474,7 +2548,7 @@
                     </div>
                     <div class="json-content @(rozwinJson ? "expanded" : "") @(zawijajTekst ? "wrap-text" : "")"
                          style="max-height: @(rozwinJson ? "80vh" : "500px");
-                                                                                                    background-color: @(ciemnyMotyw ? "#1e1e1e" : "#ffffff") !important;">
+                                                                                                            background-color: @(ciemnyMotyw ? "#1e1e1e" : "#ffffff") !important;">
                         @if (uzyjHighlightJS)
                         {
                             <HighlightCode Language="json" Code="@GetFormattedJson()" />
@@ -2482,8 +2556,8 @@
                         else
                         {
                             <pre style="margin: 0; padding: 20px; color: @(ciemnyMotyw ? "#f8f8f2" : "#24292e");
-                                            font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
-                                            font-size: 13px; line-height: 1.5; overflow-x: auto;">@GetFormattedJson()</pre>
+                                                        font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+                                                        font-size: 13px; line-height: 1.5; overflow-x: auto;">@GetFormattedJson()</pre>
                         }
                     </div>
                 </div>
@@ -2653,6 +2727,113 @@
             "prawa" => "→",
             _ => "?"
         };
+    }
+
+    private object GetOffsetForStrona(dynamic kwadrat)
+    {
+        return kwadrat.Strona?.ToLowerInvariant() switch
+        {
+            "góra" or "gora" => kwadrat.OffsetTop,
+            "dół" or "dol" => kwadrat.OffsetBottom,
+            "lewa" => kwadrat.OffsetLeft,
+            "prawa" => kwadrat.OffsetRight,
+            _ => "-"
+        };
+    }
+
+    private string GetStronaKey(string? strona)
+    {
+        return strona?.ToLowerInvariant() switch
+        {
+            "góra" or "gora" => "gora",
+            "dół" or "dol" => "dol",
+            "lewa" => "lewa",
+            "prawa" => "prawa",
+            _ => ""
+        };
+    }
+
+    private async Task ObsluzKlawiszOffsetu(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await ZapiszEdycjeOffset();
+        }
+        else if (e.Key == "Escape")
+        {
+            AnulujEdycjeOffset();
+        }
+    }
+
+    private DaneKwadratu? EdytowanyKwadrat { get; set; }
+    private string? EdytowanaStrona { get; set; }
+    private string WartoscOffsetu { get; set; } = "";
+
+    private bool CzyEdytujeOffset(object kwadrat, string strona)
+    {
+        return ReferenceEquals(EdytowanyKwadrat, kwadrat)
+               && EdytowanaStrona == strona;
+    }
+
+    private void RozpocznijEdycjeOffset(dynamic kwadrat, string strona)
+    {
+        EdytowanyKwadrat = kwadrat;
+        EdytowanaStrona = strona;
+
+        double wartosc = strona switch
+        {
+            "gora" => kwadrat.OffsetTop,
+            "dol" => kwadrat.OffsetBottom,
+            "lewa" => kwadrat.OffsetLeft,
+            "prawa" => kwadrat.OffsetRight,
+            _ => 0
+        };
+
+        WartoscOffsetu = wartosc.ToString(
+            System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private async Task ZapiszEdycjeOffset()
+    {
+        if (EdytowanyKwadrat == null)
+            return;
+
+        if (double.TryParse(
+            WartoscOffsetu.Replace(',', '.'),
+            System.Globalization.NumberStyles.Any,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out double wartosc))
+        {
+            switch (EdytowanaStrona)
+            {
+                case "gora":
+                    EdytowanyKwadrat.OffsetTop = wartosc;
+                    break;
+
+                case "dol":
+                    EdytowanyKwadrat.OffsetBottom = wartosc;
+                    break;
+
+                case "lewa":
+                    EdytowanyKwadrat.OffsetLeft = wartosc;
+                    break;
+
+                case "prawa":
+                    EdytowanyKwadrat.OffsetRight = wartosc;
+                    break;
+            }
+        }
+
+        EdytowanyKwadrat = null;
+        EdytowanaStrona = null;
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void AnulujEdycjeOffset()
+    {
+        EdytowanyKwadrat = null;
+        EdytowanaStrona = null;
     }
 
     private RenderFragment RenderVerticesTable(List<XPoint>? vertices, string typ)

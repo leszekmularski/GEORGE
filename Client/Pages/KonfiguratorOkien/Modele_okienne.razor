@@ -6550,91 +6550,21 @@
     /// </summary>
     private void UsunPusteStanyGeneratorow()
     {
-        if (_generatorStates == null || _generatorStates.Count == 0)
-        {
-            _logger.LogDebug("🔎 UsunPusteStanyGeneratorow: brak stanów — pomijam");
-            return;
-        }
+        if (_generatorStates == null || _generatorStates.Count == 0) return;
 
-        var wszystkieRegiony = _regionsDualRama.Concat(_regionsSkrzydlo).ToList();
-        var idsRegionow = new HashSet<string>(wszystkieRegiony.Select(r => r.Id));
-
-        var doUsuniecia = new List<string>();
-
-        foreach (var kvp in _generatorStates)
-        {
-            var key = kvp.Key;
-            var state = kvp.Value;
-
-            // ─── 1. Stan == null ───
-            if (state == null)
-            {
-                doUsuniecia.Add(key);
-                _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' — state == null");
-                continue;
-            }
-
-            // ─── 2. Brak IdRegion ───
-            if (string.IsNullOrEmpty(state.IdRegion))
-            {
-                doUsuniecia.Add(key);
-                _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' — brak IdRegion");
-                continue;
-            }
-
-            // ─── 3. Brak WybranyModel ───
-            if (state.WybranyModel == null)
-            {
-                doUsuniecia.Add(key);
-                _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' IdRegion='{state.IdRegion}' — brak WybranyModel");
-                continue;
-            }
-
-            // ─── 4. Brak regionu (osierocony) ───
-            if (!idsRegionow.Contains(state.IdRegion))
-            {
-                doUsuniecia.Add(key);
-                _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' IdRegion='{state.IdRegion}' — brak regionu (osierocony)");
-                continue;
-            }
-
-            // ─── 5. Brak Wierzcholki (null lub pusta lista) ───
-            if (state.Wierzcholki == null || state.Wierzcholki.Count == 0)
-            {
-                doUsuniecia.Add(key);
-                _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' IdRegion='{state.IdRegion}' — brak Wierzcholki");
-                continue;
-            }
-
-            // ─── 6. Brak Kontur (null lub pusta lista) ───
-            if (state.Kontur == null || state.Kontur.Count == 0)
-            {
-                doUsuniecia.Add(key);
-                _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' IdRegion='{state.IdRegion}' — brak Kontur");
-                continue;
-            }
-
-            // ─── 7. Brak Generatora ───
-            if (state.Generator == null)
-            {
-                doUsuniecia.Add(key);
-                _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' IdRegion='{state.IdRegion}' — brak Generator");
-                continue;
-            }
-        }
-
-        if (doUsuniecia.Count == 0)
-        {
-            _logger.LogDebug("✅ UsunPusteStanyGeneratorow: brak pustych stanów — nic nie usuwam");
-            return;
-        }
+        var doUsuniecia = _generatorStates
+            .Where(kvp => kvp.Value == null || kvp.Value.WybranyModel == null)
+            .Select(kvp => kvp.Key)
+            .ToList();
 
         foreach (var key in doUsuniecia)
+        {
+            _logger.LogDebug($"🗑️ UsunPusteStany: key='{key}' — brak WybranyModel");
             _generatorStates.Remove(key);
+        }
 
-        _logger.LogDebug(
-            $"🗑️ UsunPusteStanyGeneratorow: usunięto {doUsuniecia.Count} pustych stanów " +
-            $"(pozostało: {_generatorStates.Count})");
+        if (doUsuniecia.Count > 0)
+            _logger.LogDebug($"🗑️ UsunPusteStany: usunięto {doUsuniecia.Count} stanów (pozostało: {_generatorStates.Count})");
     }
 
     /// <summary>
