@@ -2047,25 +2047,28 @@
 
 </Modal>
 
-<Modal Title="Właściwości okna"
-       Visible="@_constWlasciwosciOkna"
-       OnOk="@HandleZapis"
-       OnCancel="@HandleWOCancel"
-       MaskClosable="false"
-       Width="@("50%")"
-       Centered="true"
-       Maximizable="true">
 
-    <div @onkeydown="ObsluzKlawisz" tabindex="0">
-        @if (constWlasciwosciOknaRobocza != null)
-        {
+    <Modal Title="Właściwości okna"
+           Visible="@_constWlasciwosciOkna"
+           OnOk="@HandleZapis"
+           OnCancel="@HandleWOCancel"
+           MaskClosable="false"
+           Width="@("50%")"
+           Centered="true"
+           Maximizable="true">
+
+        <div @onkeydown="ObsluzKlawisz" tabindex="0">
+            @if (constWlasciwosciOknaRobocza != null)
+            {
             <ZmienWymiaryOkna Model="constWlasciwosciOknaRobocza"
                               RowIdSystemu="Guid.Parse(SelectedSystemId ?? Guid.Empty.ToString())"
-                              OnSave="PrzyjmijZmiany" />
-        }
-    </div>
+                              OnSave="PrzyjmijZmiany"
+                              Limity="@limityOkna" />
+            }
+        </div>
 
-</Modal>
+    </Modal>
+
 
 
 @code {
@@ -3545,12 +3548,14 @@
 
         try
         {
+
             // ─── 3. Zapisz do rodzica ───
             _logger.LogDebug("🔵 HandleZapis: ZapiszDoRodzica");
             await zmienWymiaryOknaRef.ZapiszDoRodzica();
 
             // ─── 4. Zastosuj wymiary (JEDNO wywołanie, bez Yield) ───
             _logger.LogDebug("🔵 HandleZapis: ZmienWymiaryOknaRecznie");
+
             await ZmienWymiaryOknaRecznie();
 
             // ─── 5. Restrykcje ───
@@ -3571,11 +3576,51 @@
             StateHasChanged();
         }
 
+         await LineUtils.ExtendOrShortenLinesWithTangencyV2(ShapeService.Shapes, 0.001);
+         await ZmienWymiaryOknaRecznie();
+
+         await Task.Yield(); // Czekaj na zakończenie renderowania
+
         _constWlasciwosciOkna = false;
         _generatorState = false;
-
         // ─── 6. Zoom — po zwolnieniu blokady ───
         await ApplyZoom();
+    }
+
+    private ZmienWymiaryOkna.LimityWymiarowOkna limityOkna
+    {
+        get
+        {
+            _logger.LogDebug("📏 Pobieranie limitów wymiarów okna...");
+
+            var modele = _generatorStates.Values
+            .Where(m => m.MVCKonfModelu.KonfModele
+                .Any(x => x.Typ.Contains("Rama")))
+            .ToList();
+
+            if (modele is null || modele.Count == 0)
+                return new ZmienWymiaryOkna.LimityWymiarowOkna(150, 6500, 150, 6500);
+
+            // Bierzemy tylko te, które mają sensowne wymiary
+            var zWymiarami = modele.SelectMany(m => m.MVCKonfModelu.KonfModele)
+                .Where(m => m.KonstrMaxSzer > 0)
+                .ToList();
+
+            if (zWymiarami.Count == 0)
+                return new ZmienWymiaryOkna.LimityWymiarowOkna(150, 6500, 150, 6500);
+
+            _logger.LogDebug($"📏 Liczba modeli z wymiarami: {zWymiarami.Count}");
+
+            // Najszerszy zakres = najniższe Min i najwyższe Max
+            double szerMin = zWymiarami.Min(m => (double)m.KonstrMinSzer);
+            double szerMax = zWymiarami.Max(m => (double)m.KonstrMaxSzer);
+            double wysMin = zWymiarami.Min(m => (double)m.KonstrMinWys);
+            double wysMax = zWymiarami.Max(m => (double)m.KonstrMaxWys);
+
+            _logger.LogDebug($"📏 Limity okna: szerMin={szerMin}, szerMax={szerMax}, wysMin={wysMin}, wysMax={wysMax}");
+
+            return new ZmienWymiaryOkna.LimityWymiarowOkna(szerMin, szerMax, wysMin, wysMax);
+        }
     }
 
     private async Task PrzyjmijZmiany(ConstWlasciwosciOkna zmieniony)
@@ -3623,7 +3668,8 @@
 
     private void PrzesunKsztaltyDoDodatniejCwiartki(List<IShapeDC> shapes)
     {
-        if (shapes == null || shapes.Count == 0) return;
+        if (shapes == null || shapes.Count == 0)
+            return;
 
         double minX = double.MaxValue;
         double minY = double.MaxValue;
@@ -3633,29 +3679,35 @@
             try
             {
                 var bb = shape.GetBoundingBox();
-                if (bb.X < minX) minX = bb.X;
-                if (bb.Y < minY) minY = bb.Y;
+
+                minX = Math.Min(minX, bb.X);
+                minY = Math.Min(minY, bb.Y);
             }
             catch (Exception ex)
             {
-                _logger.LogDebug($"Błąd GetBoundingBox dla kształtu: {ex.Message}");
+                _logger.LogDebug(
+                    $"Błąd GetBoundingBox dla kształtu: {ex.Message}");
             }
         }
 
-        if (minX == double.MaxValue) return; // nic nie policzono
+        if (minX == double.MaxValue || minY == double.MaxValue)
+            return;
 
-        double offsetX = -minX;
-        double offsetY = -minY;
+        // Przesuwamy tylko wtedy, gdy rzeczywiście istnieją
+        // ujemne współrzędne.
+        double offsetX = minX < -0.001 ? -minX : 0;
+        double offsetY = minY < -0.001 ? -minY : 0;
 
-        if (Math.Abs(offsetX) > 0.001 || Math.Abs(offsetY) > 0.001)
-        {
-            foreach (var shape in shapes)
-            {
-                shape.Move(offsetX, offsetY);
-            }
+        if (Math.Abs(offsetX) < 0.001 &&
+            Math.Abs(offsetY) < 0.001)
+            return;
 
-            _logger.LogDebug($"[Przesun] offset=({offsetX:F2}, {offsetY:F2})");
-        }
+        foreach (var shape in shapes)
+            shape.Move(offsetX, offsetY);
+
+        _logger.LogDebug(
+            $"[Przesun] offset=({offsetX:F2}, {offsetY:F2}), " +
+            $"min=({minX:F2}, {minY:F2})");
     }
 
     // Dodaj prosty interfejs
@@ -5966,15 +6018,42 @@
     /// ⚠️ Jeśli nie możesz dostać się do piątego parametru — pomiń skalowanie
     ///    OstatniRegion (prawdopodobnie nie jest krytyczny dla rysowania).
     /// </summary>
-    private static BoundingBox SkalujBoundingBox(BoundingBox bb, double scaleX, double scaleY)
-    {
-        if (bb == null) return null;
+    private static BoundingBox SkalujBoundingBox(
+    BoundingBox bb,
+    double scaleX,
+    double scaleY)
+{
+    if (bb == null)
+        return null;
 
-        // Tymczasowo — log
-        Console.WriteLine($"🔎 SkalujBoundingBox: X={bb.X}, Y={bb.Y}, W={bb.Width}, H={bb.Height}");
-        // ... (nie wiemy, co to piąty parametr — nie skalujemy)
-        return bb;
+    // Skalowanie pozycji i wymiarów.
+    double newX = bb.X * scaleX;
+    double newY = bb.Y * scaleY;
+
+    double newWidth = bb.Width * scaleX;
+    double newHeight = bb.Height * scaleY;
+
+    // Zabezpieczenie przed ujemnymi wymiarami
+    // przy skalowaniu z ujemnym współczynnikiem.
+    if (newWidth < 0)
+    {
+        newX += newWidth;
+        newWidth = Math.Abs(newWidth);
     }
+
+    if (newHeight < 0)
+    {
+        newY += newHeight;
+        newHeight = Math.Abs(newHeight);
+    }
+
+    return new BoundingBox(
+        newX,
+        newY,
+        newWidth,
+        newHeight,
+        bb.NazwaObiektu);
+}
 
     /// <summary>
     /// Skaluje WSZYSTKO in-place: linie, regiony (rama + skrzydła), stany (w tym
@@ -6004,9 +6083,10 @@
         double scaleX = nowaSzer / staraSzer;
         double scaleY = nowaWys / staraWys;
 
-        if (Math.Abs(scaleX - 1.0) < 1e-9 && Math.Abs(scaleY - 1.0) < 1e-9)
+        if (Math.Abs(scaleX - 1.0) < 1e-9 &&
+            Math.Abs(scaleY - 1.0) < 1e-9)
         {
-            _logger.LogDebug("ℹ️ SkalujWszystkoWMiejscu: scaleX=1, scaleY=1 — pomijam");
+            _logger.LogDebug("ℹ️ SkalujWszystkoWMiejscu: brak zmiany skali");
             return;
         }
 
@@ -6014,62 +6094,49 @@
             $"📐 SkalujWszystkoWMiejscu: {staraSzer:F1}x{staraWys:F1} → " +
             $"{nowaSzer:F1}x{nowaWys:F1} (scaleX={scaleX:F4}, scaleY={scaleY:F4})");
 
-        // ═══════════════════════════════════════════════════════════════
-        // 1. LINIE DZIELĄCE (XLineShape) — bez offsetów
-        // ═══════════════════════════════════════════════════════════════
-        int liczbaLinii = 0;
-        foreach (var line in ShapeService.Shapes.OfType<XLineShape>())
-        {
-            line.UpdatePoints(new List<XPoint>
-        {
-            new(line.X1 * scaleX, line.Y1 * scaleY),
-            new(line.X2 * scaleX, line.Y2 * scaleY)
-        });
-            liczbaLinii++;
-        }
-        _logger.LogDebug($"   → Linie: {liczbaLinii} przeskalowanych");
+        // LINIE XLineShape NIE SĄ SKALOWANE.
+        // Ich nowe położenie zostało już ustalone przez PodzielLinieSymetrycznieAsync.
 
-        // ═══════════════════════════════════════════════════════════════
-        // 2. REGIONY RAMY — in-place (ID zachowane)
-        // ═══════════════════════════════════════════════════════════════
+        _logger.LogDebug(
+            $"   → Linie XLineShape: pominięto skalowanie ({ShapeService.Shapes.OfType<XLineShape>().Count()})");
+
+        // 1. REGIONY RAMY
         int liczbaRegionowRamaPrzed = _regionsDualRama?.Count ?? 0;
+
         SkalujRegionyWMiejscu(_regionsDualRama, scaleX, scaleY);
-        _logger.LogDebug(
-            $"   → Regiony RAMY: {liczbaRegionowRamaPrzed} → {_regionsDualRama?.Count ?? 0} (in-place)");
 
-        // ═══════════════════════════════════════════════════════════════
-        // 3. REGIONY SKRZYDEŁ — in-place (ID zachowane)
-        // ═══════════════════════════════════════════════════════════════
+        _logger.LogDebug(
+            $"   → Regiony RAMY: {liczbaRegionowRamaPrzed} → {_regionsDualRama?.Count ?? 0}");
+
+        // 2. REGIONY SKRZYDEŁ
         int liczbaRegionowSkrzydloPrzed = _regionsSkrzydlo?.Count ?? 0;
-        SkalujRegionyWMiejscu(_regionsSkrzydlo, scaleX, scaleY);
-        _logger.LogDebug(
-            $"   → Regiony SKRZYDEŁ: {liczbaRegionowSkrzydloPrzed} → {_regionsSkrzydlo?.Count ?? 0} (in-place)");
 
-        // ═══════════════════════════════════════════════════════════════
-        // 4. STANY WSZYSTKICH (rama + skrzydła + słupki)
-        //    ⭐ Skaluje też ListaKwadratow (w tym offsety!)
-        // ═══════════════════════════════════════════════════════════════
+        SkalujRegionyWMiejscu(_regionsSkrzydlo, scaleX, scaleY);
+
+        _logger.LogDebug(
+            $"   → Regiony SKRZYDEŁ: {liczbaRegionowSkrzydloPrzed} → {_regionsSkrzydlo?.Count ?? 0}");
+
+        // 3. STANY GENERATORÓW
         int liczbaStanow = 0;
+
         foreach (var kvp in _generatorStates)
         {
-            if (kvp.Value == null) continue;
+            if (kvp.Value == null)
+                continue;
+
             SkalujStanWMiejscu(kvp.Value, scaleX, scaleY);
             liczbaStanow++;
         }
-        _logger.LogDebug($"   → Stany: {liczbaStanow} przeskalowanych (w tym ListaKwadratow + offsety)");
 
-        // ═══════════════════════════════════════════════════════════════
-        // 5. AKTUALIZACJA CACHE WYMIARÓW
-        // ═══════════════════════════════════════════════════════════════
+        _logger.LogDebug($"   → Stany: {liczbaStanow} przeskalowanych");
+
+        // 4. AKTUALIZACJA WYMIARÓW
         ShapeService.Szerokosc = nowaSzer;
         ShapeService.Wysokosc = nowaWys;
 
         _staraSzerokoscPrzedZmiana = nowaSzer;
         _staraWysokoscPrzedZmiana = nowaWys;
 
-        // ═══════════════════════════════════════════════════════════════
-        // 6. LOG PODSUMOWANIA — z wymiarami regionów (do diagnozy)
-        // ═══════════════════════════════════════════════════════════════
         _logger.LogDebug("PO SkalujWszystkoWMiejscu", _regionsDualRama, "RAMA");
         _logger.LogDebug("PO SkalujWszystkoWMiejscu", _regionsSkrzydlo, "SKRZYDŁO");
 
@@ -6093,6 +6160,7 @@
     /// </summary>
     private static void SkalujStanWMiejscu(GeneratorState state, double scaleX, double scaleY)
     {
+
         if (state == null) return;
         if (Math.Abs(scaleX - 1.0) < 1e-9 && Math.Abs(scaleY - 1.0) < 1e-9) return;
 
@@ -6164,6 +6232,7 @@
                 SkalujKsztaltElementu(el, scaleX, scaleY);
         }
     }
+    
     /// Przelicza ElementyRamyRysowane dla każdego stanu, używając istniejących regionów
     /// (zachowuje Id, nie generuje nowych regionów).
     ///
@@ -7872,7 +7941,7 @@
                     _logger.LogDebug($"   StackTrace:\n{ex.StackTrace}");
 
                     generator.BledySystemowe.Add(
-                        $"🔥 ObsluzSlupekStaly: {ex.GetType().Name}: {ex.Message}");
+                        $"🔥 ObsluzSlupekStaly: {ex.GetType().Name}: {ex.Message} Opis: {ex.StackTrace}");
 
                     return $"🔥 ObsluzSlupekStaly: {ex.Message}";
                 }
@@ -8313,6 +8382,7 @@
         return "";
     }
 
+   
     private async Task<GeneratorState> UtworzStanGeneratora(
     Generator generator,
     string idRegion,
@@ -8320,30 +8390,70 @@
     bool stronaLewa,
     bool stronaPrawa)
     {
-        double minX = wierzcholki.Min(p => p.X);
-        double maxX = wierzcholki.Max(p => p.X);
-        double minY = wierzcholki.Min(p => p.Y);
-        double maxY = wierzcholki.Max(p => p.Y);
+        if (generator == null)
+            throw new ArgumentNullException(nameof(generator));
+
+        if (string.IsNullOrWhiteSpace(idRegion))
+            throw new ArgumentException("IdRegion nie może być pusty.", nameof(idRegion));
+
+        // Zabezpieczenie przed pustą lub nieprawidłową geometrią.
+        if (wierzcholki == null || wierzcholki.Count < 2)
+        {
+            _logger.LogWarning(
+                "UtworzStanGeneratora: nieprawidłowe wierzchołki. " +
+                "IdRegion={IdRegion}, Count={Count}",
+                idRegion,
+                wierzcholki?.Count ?? 0);
+
+               generator.BledySystemowe.Add( $"Nie można utworzyć stanu generatora dla regionu '{idRegion}'. " +
+                $"Lista wierzchołków jest pusta lub zawiera za mało punktów. " +
+                $"Liczba punktów: {wierzcholki?.Count ?? 0}.");
+
+        }
+
+        string wybranyTypModelu = SelectedModelType?.Trim() ?? "";
 
         string linieDzielace = "";
-        var WierzcholkiWartosciNominalne = new List<XPoint>(wierzcholki);
 
-        generator.ElementLiniowy = SelectedModelType.Trim() == "Słupek stały";
+        var wierzcholkiWartosciNominalne = wierzcholki
+            .Select(p => new XPoint(p.X, p.Y))
+            .ToList();
 
-        // Rama — obsługa specjalna
-        if (SelectedModelType.Trim() == "Rama")
+        generator.ElementLiniowy = wybranyTypModelu == "Słupek stały";
+
+        // ---------------------------------------------------------
+        // 1. RAMA — OBSŁUGA SPECJALNA
+        // ---------------------------------------------------------
+
+        if (wybranyTypModelu == "Rama")
         {
-            var wybranyRegionDualRama = _regionsDualRama.FirstOrDefault(r => r.Id == idRegion);
+            var wybranyRegionDualRama =
+                _regionsDualRama.FirstOrDefault(r => r.Id == idRegion);
 
-            if (wybranyRegionDualRama?.Wierzcholki == null || wybranyRegionDualRama.Wierzcholki.Count < 3)
-                throw new InvalidOperationException("❌ Wybrany region nie zawiera wystarczającej liczby punktów!");
+            if (wybranyRegionDualRama?.Wierzcholki == null ||
+                wybranyRegionDualRama.Wierzcholki.Count < 3)
+            {
+                throw new InvalidOperationException(
+                    $"Wybrany region ramy '{idRegion}' nie zawiera " +
+                    "wystarczającej liczby punktów.");
+            }
 
             var regionPoints = wybranyRegionDualRama.Wierzcholki;
 
-            generator.IdRegionuPonizej = wybranyRegionDualRama.IdRegionuPonizej ?? idRegion;
-            linieDzielace = wybranyRegionDualRama.TypLiniiDzielacej ?? "Brak";
-            generator.Szerokosc = (float)(regionPoints.Max(p => p.X) - regionPoints.Min(p => p.X));
-            generator.Wysokosc = (float)(regionPoints.Max(p => p.Y) - regionPoints.Min(p => p.Y));
+            generator.IdRegionuPonizej =
+                wybranyRegionDualRama.IdRegionuPonizej ?? idRegion;
+
+            linieDzielace =
+                wybranyRegionDualRama.TypLiniiDzielacej ?? "Brak";
+
+            generator.Szerokosc = (float)(
+                regionPoints.Max(p => p.X) -
+                regionPoints.Min(p => p.X));
+
+            generator.Wysokosc = (float)(
+                regionPoints.Max(p => p.Y) -
+                regionPoints.Min(p => p.Y));
+
             generator.Zindeks = 0;
             generator.CzyElementJestRama = true;
             generator.RuchomySlupekPoLewej = false;
@@ -8351,35 +8461,62 @@
 
             var ok = await generator.AddElements(
                 new List<ShapeRegion> { wybranyRegionDualRama },
-                idRegion, _generatorStates, _regionsDualRama, null, null,
-                _lastMouseClick, boolNieCzyscKonsole);
+                idRegion,
+                _generatorStates,
+                _regionsDualRama,
+                null,
+                null,
+                _lastMouseClick,
+                boolNieCzyscKonsole);
 
             if (ok != "")
             {
-                _message.Error($"Nie można wygenerować elementów dla regionu {idRegion}. Błąd: {ok}");
-                generator.BledySystemowe.Add($"❌ Nie można wygenerować elementów dla regionu {idRegion}. Błąd: {ok}");
+                _message.Error(
+                    $"Nie można wygenerować elementów dla regionu {idRegion}. " +
+                    $"Błąd: {ok}");
+
+                generator.BledySystemowe.Add(
+                    $"Nie można wygenerować elementów dla regionu {idRegion}. " +
+                    $"Błąd: {ok}");
             }
         }
 
-        // ⭐ Pobierz region, z którego powstał ten stan
-        var regionDoStanu = _regionsDualRama.FirstOrDefault(r => r.Id == idRegion)
-                         ?? _regionsSkrzydlo.FirstOrDefault(r => r.Id == idRegion);
+        // ---------------------------------------------------------
+        // 2. POBIERZ REGION ŹRÓDŁOWY
+        // ---------------------------------------------------------
 
-        // ⭐ Ustaw IdMaster i TypKsztaltu z regionu
-        generator.IdMaster = regionDoStanu?.IdMaster ?? idRegion;
+        var regionDoStanu =
+            _regionsDualRama.FirstOrDefault(r => r.Id == idRegion)
+            ?? _regionsSkrzydlo.FirstOrDefault(r => r.Id == idRegion);
 
-        generator.IdRegionuPonizej = generator?.IdRegionuPonizej ?? idRegion;
-
-        generator.TypKsztaltu = regionDoStanu?.TypKsztaltu ?? "nieznany";
-
-        // ⭐ Ustaw TypKsztaltu – najpierw z regionu, potem fallback
-        string typKsztaltu = regionDoStanu?.TypKsztaltu;
-
-        if (string.IsNullOrEmpty(typKsztaltu) || typKsztaltu == "nieokreślony")
+        if (regionDoStanu == null)
         {
-            if (regionDoStanu?.Wierzcholki?.Count >= 2)
+            throw new InvalidOperationException(
+                $"Nie znaleziono regionu '{idRegion}' " +
+                "w _regionsDualRama ani _regionsSkrzydlo.");
+        }
+
+        // ---------------------------------------------------------
+        // 3. USTAL IDENTYFIKACJĘ I TYP KSZTAŁTU
+        // ---------------------------------------------------------
+
+        generator.IdMaster = regionDoStanu.IdMaster ?? idRegion;
+
+        generator.IdRegionuPonizej =
+            generator.IdRegionuPonizej ?? idRegion;
+
+        generator.TypKsztaltu =
+            regionDoStanu.TypKsztaltu ?? "nieznany";
+
+        string typKsztaltu = regionDoStanu.TypKsztaltu;
+
+        if (string.IsNullOrEmpty(typKsztaltu) ||
+            typKsztaltu == "nieokreślony")
+        {
+            if (regionDoStanu.Wierzcholki?.Count >= 2)
             {
                 int count = regionDoStanu.Wierzcholki.Count;
+
                 typKsztaltu = count switch
                 {
                     2 => "Linia",
@@ -8390,48 +8527,77 @@
             }
             else
             {
-                typKsztaltu = SelectedModelType ?? "nieznany";
+                typKsztaltu = wybranyTypModelu;
             }
         }
+
+        // ---------------------------------------------------------
+        // 4. UTWÓRZ STAN GENERATORA
+        // ---------------------------------------------------------
 
         var state = new GeneratorState
         {
             Id = _generatorStates.Count + 1,
             IdRegion = idRegion,
+
             ZIndeks = generator.Zindeks,
+
             RowIdSystemu = Guid.Parse(SelectedSystemId),
-            RowIdModelu = Guid.TryParse(SelectedRowIdType, out var rowIdModelu) ? rowIdModelu : null,
+
+            RowIdModelu = Guid.TryParse(
+                SelectedRowIdType,
+                out var rowIdModelu)
+                    ? rowIdModelu
+                    : null,
+
             MVCKonfModelu = generator.MVCKonfModelu,
+
             Kontur = generator.zewnetrznyKonturZLukami,
             KonturInner = generator.wewnetrznyKonturZLukami,
             KonturSzyby = generator.liniaSzkleniaKonturZLukami,
             KonturOkucia = generator.liniaOkuciaKonturZLukami,
-            KonturWenetrznyPodRysunek = generator.konturWenetrznyPodRysunek,
-            WierzcholkiWenetrznePodRysunek = generator.wierzcholkiWenetrznePodRysunek,
+
+            KonturWenetrznyPodRysunek =
+                generator.konturWenetrznyPodRysunek,
+
+            WierzcholkiWenetrznePodRysunek =
+                generator.wierzcholkiWenetrznePodRysunek,
+
             WybranyModel = WybranyModel,
             WybranyKsztalt = WybranyKsztalt,
+
             IdRegionWarstwaNizej = generator.IdRegionuPonizej,
+
             Wierzcholki = generator.ElementyRamyRysowane
                 .SelectMany(k => k.Wierzcholki ?? new List<XPoint>())
                 .Distinct()
                 .ToList(),
-            WierzcholkiWartosciNominalne = WierzcholkiWartosciNominalne,
+
+            WierzcholkiWartosciNominalne =
+                wierzcholkiWartosciNominalne,
+
             WierzcholkiInner = generator.wewnetrznyKontur,
+
             LinieDzielace = linieDzielace,
+
             SlupekRuchomyPoLewejStronie = stronaLewa,
             SlupekRuchomyPoPrawejStronie = stronaPrawa,
+
             ListaKwadratow = new List<DaneKwadratu>(),
+
             ElementLiniowy = generator.ElementLiniowy,
             CzyElementJestRama = generator.CzyElementJestRama,
-            IdMaster = regionDoStanu?.IdMaster ?? idRegion,
-            TypKsztaltu = typKsztaltu,       // ⭐ ustaw z regionu
-            Rama = generator.CzyElementJestRama,
 
+            IdMaster = regionDoStanu.IdMaster ?? idRegion,
+
+            TypKsztaltu = typKsztaltu,
+
+            Rama = generator.CzyElementJestRama
         };
 
-        await Task.CompletedTask;
         return state;
     }
+
 
     private async Task PrzetworzLinieStanu(
     GeneratorState state,
@@ -9936,6 +10102,9 @@
 
         var polaczenieFindWartosciAllSystem = await Http.GetAsync($"api/konfpolaczenie/find-by-elements-all-system/{state.RowIdSystemu}");
 
+        await Task.Yield(); // placeholder dla ewentualnych operacji asynchronicznych
+        await Task.Delay(150); // krótkie opóźnienie dla stabilności krótszy czas jest problem z pobieraniem danych z systemu, dłuższy czas powoduje lagi w interfejsie przy dużej ilości danych o połączeniach
+
         if (polaczenieFindWartosciAllSystem.IsSuccessStatusCode)
         {
             var result = await polaczenieFindWartosciAllSystem.Content.ReadFromJsonAsync<List<PrzesuniecieDto>>();
@@ -9985,6 +10154,9 @@
             {
                 polaczenieWartosci = await PobierzPolaczenia(
                     bok.RowIdSasiada, bok.RowIdElementu, bok.Strona);
+
+                 await Task.Yield(); // placeholder dla ewentualnych operacji asynchronicznych
+                 await Task.Delay(150);
 
                 _logger.LogDebug($"WyliczObszarSkrzydla   → Pobrano rekord-po-rekordzie: {polaczenieWartosci.Count}");
             }
@@ -12524,29 +12696,141 @@
             $"font={etykietaStr}px, skala={_aktywnaSkala:F3}, tryb={(pokazWymiary ? "3-linie" : "2-linie")}");
     }
 
-    private (double X, double Y, double Width, double Height) ObliczBboxSegmentow(List<ContourSegment> segments)
+   
+    private (double X, double Y, double Width, double Height)
+        ObliczBboxSegmentow(List<ContourSegment> segments)
     {
-        double minX = double.MaxValue, minY = double.MaxValue;
-        double maxX = double.MinValue, maxY = double.MinValue;
+        if (segments == null || segments.Count == 0)
+            return (0, 0, 0, 0);
 
-        foreach (var seg in segments)
+        double minX = double.PositiveInfinity;
+        double minY = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity;
+        double maxY = double.NegativeInfinity;
+
+        const double epsilon = 0.000001;
+        const double twoPi = 2.0 * Math.PI;
+
+        void DodajPunkt(double x, double y)
         {
-            minX = Math.Min(minX, Math.Min(seg.Start.X, seg.End.X));
-            minY = Math.Min(minY, Math.Min(seg.Start.Y, seg.End.Y));
-            maxX = Math.Max(maxX, Math.Max(seg.Start.X, seg.End.X));
-            maxY = Math.Max(maxY, Math.Max(seg.Start.Y, seg.End.Y));
+            if (!double.IsFinite(x) || !double.IsFinite(y))
+                return;
 
-            // Łuk może wystawać poza Start/End (np. półkole) — bierzemy pełny okrąg
-            if (seg.Type == SegmentType.Arc && seg.Center.HasValue && seg.Radius > 0)
+            minX = Math.Min(minX, x);
+            minY = Math.Min(minY, y);
+            maxX = Math.Max(maxX, x);
+            maxY = Math.Max(maxY, y);
+        }
+
+        double NormalizujKat(double angle)
+        {
+            angle %= twoPi;
+
+            if (angle < 0)
+                angle += twoPi;
+
+            return angle;
+        }
+
+        bool KatNalezyDoLuku(
+            double angle,
+            double startAngle,
+            double endAngle,
+            bool counterClockwise)
+        {
+            angle = NormalizujKat(angle);
+            startAngle = NormalizujKat(startAngle);
+            endAngle = NormalizujKat(endAngle);
+
+            if (counterClockwise)
             {
-                minX = Math.Min(minX, seg.Center.Value.X - seg.Radius);
-                minY = Math.Min(minY, seg.Center.Value.Y - seg.Radius);
-                maxX = Math.Max(maxX, seg.Center.Value.X + seg.Radius);
-                maxY = Math.Max(maxY, seg.Center.Value.Y + seg.Radius);
+                double sweep = NormalizujKat(endAngle - startAngle);
+                double delta = NormalizujKat(angle - startAngle);
+
+                return delta <= sweep + epsilon;
+            }
+            else
+            {
+                double sweep = NormalizujKat(startAngle - endAngle);
+                double delta = NormalizujKat(startAngle - angle);
+
+                return delta <= sweep + epsilon;
             }
         }
 
-        return (minX, minY, maxX - minX, maxY - minY);
+        foreach (var seg in segments)
+        {
+            if (seg == null)
+                continue;
+
+            // Zawsze uwzględniamy końce segmentu.
+            DodajPunkt(seg.Start.X, seg.Start.Y);
+            DodajPunkt(seg.End.X, seg.End.Y);
+
+            if (seg.Type != SegmentType.Arc ||
+                !seg.Center.HasValue ||
+                seg.Radius <= 0 ||
+                !double.IsFinite(seg.Radius))
+            {
+                continue;
+            }
+
+            double cx = seg.Center.Value.X;
+            double cy = seg.Center.Value.Y;
+            double radius = seg.Radius;
+
+            double startAngle = Math.Atan2(
+                seg.Start.Y - cy,
+                seg.Start.X - cx);
+
+            double endAngle = Math.Atan2(
+                seg.End.Y - cy,
+                seg.End.X - cx);
+
+            // Kandydaci na skrajne punkty okręgu:
+            // prawa, górna, lewa i dolna krawędź.
+            double[] extremeAngles =
+            {
+                0,
+                Math.PI / 2.0,
+                Math.PI,
+                3.0 * Math.PI / 2.0
+            };
+
+            foreach (double angle in extremeAngles)
+            {
+                if (!KatNalezyDoLuku(
+                    angle,
+                    startAngle,
+                    endAngle,
+                    seg.CounterClockwise))
+                {
+                    continue;
+                }
+
+                double x = cx + radius * Math.Cos(angle);
+                double y = cy + radius * Math.Sin(angle);
+
+                DodajPunkt(x, y);
+            }
+        }
+
+        if (!double.IsFinite(minX) ||
+            !double.IsFinite(minY) ||
+            !double.IsFinite(maxX) ||
+            !double.IsFinite(maxY))
+        {
+            return (0, 0, 0, 0);
+        }
+
+        var wynik = (
+            X: minX,
+            Y: minY,
+            Width: maxX - minX,
+            Height: maxY - minY
+        );
+
+        return wynik;
     }
 
 

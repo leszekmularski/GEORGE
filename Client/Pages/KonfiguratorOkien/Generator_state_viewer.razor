@@ -2700,7 +2700,7 @@
         {
             query = query.Where(s => s.Value.WybranyKsztalt == filtrKształt);
         }
-        return query.ToDictionary(k => k.Key, v => v.Value);
+        return query.OrderBy(k => k.Value.Id).ToDictionary(k => k.Key, v => v.Value);
     }
 
     private string GetStronaBadgeClass(string? strona)

@@ -415,35 +415,72 @@ namespace GEORGE.Client.Pages.Models
             public void Dispose() => _action?.Invoke();
         }
 
+
         public void UpdatePoints(List<XPoint> newPoints)
         {
-            if (_suppressUpdatePoints) return;   // <-- ignoruj
+            if (_suppressUpdatePoints)
+                return;
 
-            if (newPoints == null || newPoints.Count < 5) return;
+            if (newPoints == null || newPoints.Count < 5)
+                return;
 
-            Points = newPoints.ToList();
+            // Zachowujemy przekazane punkty.
+            var points = newPoints
+                .Select(p => p.Clone())
+                .ToList();
 
-            double maxY = Points.Max(p => p.Y);
-            double minX = Points.Min(p => p.X);
-            double maxX = Points.Max(p => p.X);
-            double minY = Points.Min(p => p.Y);
+            double minX = points.Min(p => p.X);
+            double maxX = points.Max(p => p.X);
+            double minY = points.Min(p => p.Y);
+            double maxY = points.Max(p => p.Y);
 
-            var topSidePoints = Points.Where(p =>
-                (Math.Abs(p.X - minX) < 0.01 || Math.Abs(p.X - maxX) < 0.01) &&
-                p.Y > minY && p.Y < maxY).ToList();
+            double newWidth = maxX - minX;
+            double newHeight = maxY - minY;
 
-            double topRectY = topSidePoints.Any() ? topSidePoints.Min(p => p.Y) : (minY + maxY) / 2;
+            if (newWidth < 100 || newHeight < 100)
+                return;
 
-            X = minX;
-            Width = maxX - minX;
-            Y = minY;
-            ArcHeight = topRectY - minY;
-            Height = maxY - topRectY;
+            // Punkty leżące na bocznych krawędziach.
+            var topSidePoints = points
+                .Where(p =>
+                    (Math.Abs(p.X - minX) < 0.01 ||
+                     Math.Abs(p.X - maxX) < 0.01) &&
+                    p.Y > minY + 0.01 &&
+                    p.Y < maxY - 0.01)
+                .ToList();
 
-            _radius = CalculateRadiusFromArcGeometry(Width, ArcHeight);
+            if (!topSidePoints.Any())
+                return;
+
+            // Wysokość podstawy łuku.
+            double topRectY = topSidePoints.Min(p => p.Y);
+
+            double newArcHeight = topRectY - minY;
+
+            // Ograniczenia geometrii.
+            double maxArcHeight = Math.Min(newWidth / 2.0, newHeight);
+
+            newArcHeight = Math.Clamp(
+                newArcHeight,
+                GetMinimumArcHeight(),
+                maxArcHeight);
+
+            // Aktualizacja wszystkich wymiarów jednocześnie.
+            _x = minX;
+            _y = minY;
+            _width = newWidth;
+            _height = newHeight;
+            _arcHeight = Math.Round(newArcHeight, 3);
+
+            // Ponowne wyliczenie promienia.
+            _radius = CalculateRadiusFromArcGeometry(
+                _width,
+                _arcHeight);
+
             MarkGeometryDirty();
-            CalculatePointsFromProperties();
 
+            // Generujemy punkty na podstawie nowych parametrów.
+            CalculatePointsFromProperties();
         }
 
         public void Scale(double factor)
@@ -598,9 +635,11 @@ namespace GEORGE.Client.Pages.Models
         }, NazwaObj),
     };
 
+
         public List<ContourSegment> GetContourSegments()
         {
-            if (_isInitializing) return new List<ContourSegment>();
+            if (_isInitializing)
+                return new List<ContourSegment>();
 
             var segments = new List<ContourSegment>();
 
@@ -610,136 +649,71 @@ namespace GEORGE.Client.Pages.Models
             double bottomY = Y + Height;
             double arcBaseY = Y + ArcHeight;
 
-            int arcSegments = Math.Max(1, _iloscElementowLuki);
-            double r = Radius;
-
-            // Sprawdź, które boki są łukami (możesz dostosować te warunki)
-            bool topIsArc = true;  // Górny bok zawsze jest łukiem
-            bool bottomIsArc = false;
-            bool leftIsArc = false;
-            bool rightIsArc = false;
+            int arcSegments = Math.Max(4, _iloscElementowLuki);
+            double r = CalculateRadiusFromArcGeometry(Width, ArcHeight);
 
             var bottomLeft = new XPoint(leftX, bottomY);
             var bottomRight = new XPoint(rightX, bottomY);
             var topRight = new XPoint(rightX, arcBaseY);
             var topLeft = new XPoint(leftX, arcBaseY);
 
-            // ===== LEWA ŚCIANA =====
-            if (leftIsArc)
+            // 1. Lewa ściana
+            segments.Add(new ContourSegment(bottomLeft, topLeft));
+
+            // 2. Górny łuk - od lewej do prawej,
+            // zgodnie z kolejnością konturu.
+            var (arcCenterX, arcCenterY, _, _) = CalculateArcGeometry();
+            var arcCenter = new XPoint(arcCenterX, arcCenterY);
+
+            double angleLeft = Math.Atan2(
+                arcBaseY - arcCenterY,
+                leftX - arcCenterX);
+
+            double angleRight = Math.Atan2(
+                arcBaseY - arcCenterY,
+                rightX - arcCenterX);
+
+            // Normalizacja kątów.
+            if (angleLeft < 0) angleLeft += 2 * Math.PI;
+            if (angleRight < 0) angleRight += 2 * Math.PI;
+
+            // Łuk od lewej do prawej.
+            // W tym kierunku jest przeciwnie do ruchu wskazówek zegara
+            // w układzie matematycznym.
+            if (angleRight > angleLeft)
+                angleRight -= 2 * Math.PI;
+
+            XPoint prev = topLeft;
+
+            for (int i = 1; i <= arcSegments; i++)
             {
-                // Implementacja lewego łuku
-                var leftArcCenter = new XPoint(leftX + r, topY + (bottomY - topY) / 2);
-                XPoint prev = bottomLeft;
+                double t = i / (double)arcSegments;
+                double angle = angleLeft + t * (angleRight - angleLeft);
 
-                for (int i = 1; i <= arcSegments; i++)
-                {
-                    double t = i / (double)arcSegments;
-                    double angle = Math.PI + t * (Math.PI / 2);
-
-                    var next = new XPoint(
-                        leftArcCenter.X + r * Math.Cos(angle),
-                        leftArcCenter.Y + r * Math.Sin(angle));
-
-                    segments.Add(new ContourSegment(prev, next, leftArcCenter, r, true));
-                    prev = next;
-                }
-            }
-            else
-            {
-                segments.Add(new ContourSegment(bottomLeft, topLeft));
-            }
-
-            // ===== GÓRNY ŁUK =====
-            if (topIsArc)
-            {
-                var (arcCenterX, arcCenterY, startAngle, endAngle) = CalculateArcGeometry();
-                var arcCenter = new XPoint(arcCenterX, arcCenterY);
-
-                XPoint prev = topLeft;
-
-                double angleLeft = Math.Atan2(arcBaseY - arcCenterY, leftX - arcCenterX);
-                double angleRight = Math.Atan2(arcBaseY - arcCenterY, rightX - arcCenterX);
-
-                if (angleLeft < 0) angleLeft += 2 * Math.PI;
-                if (angleRight < 0) angleRight += 2 * Math.PI;
-
-                for (int i = 1; i <= arcSegments; i++)
-                {
-                    double t = i / (double)arcSegments;
-                    double angle = angleLeft + t * (angleRight - angleLeft);
-
-                    var next = new XPoint(
+                XPoint next = i == arcSegments
+                    ? topRight
+                    : new XPoint(
                         arcCenterX + r * Math.Cos(angle),
                         arcCenterY + r * Math.Sin(angle));
 
-                    segments.Add(new ContourSegment(prev, next, arcCenter, r, false));
-                    prev = next;
-                }
+                segments.Add(new ContourSegment(
+                    prev,
+                    next,
+                    arcCenter,
+                    r,
+                    false));
 
-                // Dodaj końcowy segment do topRight jeśli potrzeba
-                if (Math.Abs(prev.X - topRight.X) > 0.001 || Math.Abs(prev.Y - topRight.Y) > 0.001)
-                {
-                    segments.Add(new ContourSegment(prev, topRight));
-                }
-            }
-            else
-            {
-                segments.Add(new ContourSegment(topLeft, topRight));
+                prev = next;
             }
 
-            // ===== PRAWA ŚCIANA =====
-            if (rightIsArc)
-            {
-                // Implementacja prawego łuku
-                var rightArcCenter = new XPoint(rightX - r, topY + (bottomY - topY) / 2);
-                XPoint prev = topRight;
+            // 3. Prawa ściana
+            segments.Add(new ContourSegment(topRight, bottomRight));
 
-                for (int i = 1; i <= arcSegments; i++)
-                {
-                    double t = i / (double)arcSegments;
-                    double angle = -Math.PI / 2 + t * (Math.PI / 2);
-
-                    var next = new XPoint(
-                        rightArcCenter.X + r * Math.Cos(angle),
-                        rightArcCenter.Y + r * Math.Sin(angle));
-
-                    segments.Add(new ContourSegment(prev, next, rightArcCenter, r, false));
-                    prev = next;
-                }
-            }
-            else
-            {
-                segments.Add(new ContourSegment(topRight, bottomRight));
-            }
-
-            // ===== DOLNA LINIA =====
-            if (bottomIsArc)
-            {
-                // Implementacja dolnego łuku
-                var bottomArcCenter = new XPoint(leftX + Width / 2, bottomY - r);
-                XPoint prev = bottomRight;
-
-                for (int i = 1; i <= arcSegments; i++)
-                {
-                    double t = i / (double)arcSegments;
-                    double angle = 0 + t * Math.PI;
-
-                    var next = new XPoint(
-                        bottomArcCenter.X + r * Math.Cos(angle),
-                        bottomArcCenter.Y + r * Math.Sin(angle));
-
-                    segments.Add(new ContourSegment(prev, next, bottomArcCenter, r, true));
-                    prev = next;
-                }
-            }
-            else
-            {
-                segments.Add(new ContourSegment(bottomRight, bottomLeft));
-            }
-
-            Console.WriteLine($"Generated GetContourSegments XRoundedTopRectangleShapeFixed {segments.Count} contour segments for {NazwaObj}");
+            // 4. Dolna krawędź
+            segments.Add(new ContourSegment(bottomRight, bottomLeft));
 
             return segments;
         }
+
     }
 }

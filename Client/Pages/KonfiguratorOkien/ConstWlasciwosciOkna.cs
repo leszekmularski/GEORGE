@@ -156,6 +156,8 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
                 return false;
             }
 
+            value = Math.Round(value, 4); // Zaokrąglamy wartość do 4 miejsc po przecinku
+
             var prop = EditableProperties[index];
 
             if (prop == null)

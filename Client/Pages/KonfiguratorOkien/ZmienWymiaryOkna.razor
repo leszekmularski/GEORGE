@@ -40,53 +40,67 @@ else
                             @if (!prop.IsReadOnly)
                             {
                                 <div style="display: flex; align-items: center; gap: 5px;">
-                                    <AntDesign.InputNumber Value="@Model.GetPropertyValue(index)"
-                                                           ValueChanged="@(async (double value) =>
-                                                            {
-                                                                var currentProp = Model.EditableProperties[index];
-                                                                var lbl = currentProp.Label?.ToLower() ?? "";
 
-                                                                bool czySzerokosc = lbl.Trim().StartsWith("szerokość");
-                                                                bool czyWysokosc = lbl.Trim().StartsWith("wysokość");
-                                                                bool czyPromien = lbl.Trim().StartsWith("promień okna");
-                                                                bool czyKwadrat = lbl.Trim().StartsWith("wymiar okna kwadratowego");
+                    <AntDesign.InputNumber Value="@Model.GetPropertyValue(index)"
+                       Min="@GetLimitsForIndex(index).Min"
+                       Max="@GetLimitsForIndex(index).Max"
+                       TValue="double"
+                       ValueChanged="@(async (double value) =>
+                       {
+                           var currentProp = Model.EditableProperties[index];
+                           var lbl = currentProp.Label?.Trim().ToLowerInvariant() ?? "";
 
-                                                                double staraSzer = Model.Szerokosc;
-                                                                double staraWys = Model.Wysokosc;
+                           bool czySzerokosc = lbl.StartsWith("szerokość");
+                           bool czyWysokosc  = lbl.StartsWith("wysokość");
+                           bool czyPromien   = lbl.StartsWith("promień okna");
+                           bool czyKwadrat   = lbl.StartsWith("wymiar okna kwadratowego");
+                     
+                           // Dodatkowa walidacja po stronie kodu (na wypadek wpisania z klawiatury)
+                           var (min, max) = Limity.DlaEtykiety(Model.EditableProperties[index].Label);
+                           if (value < min || value > max)
+                           {
+                               // opcjonalnie: pokaż komunikat / cofnij wartość
+                               StateHasChanged();
+                               return;
+                           }
 
-                                                                jestZmianaGabarytow = Model.UpdateEditableProperty(index, value);
+                           double staraSzer = Model.Szerokosc;
+                           double staraWys  = Model.Wysokosc;
 
-                                                                Console.WriteLine($"[DEBUG] ZmienWymiaryOkna.razor: ValueChanged dla index={index}, Label='{lbl}', Nowa wartość={value}, jestZmianaGabarytow={jestZmianaGabarytow}");
+                           jestZmianaGabarytow = Model.UpdateEditableProperty(index, value);
 
-                                                                if (jestZmianaGabarytow)
-                                                                {
-                                                                    bool rozstawPionowe = czySzerokosc || czyPromien || czyKwadrat;
-                                                                    bool rozstawPoziome = czyWysokosc || czyPromien || czyKwadrat;
-                                                                    bool rozciagnij = czySzerokosc || czyWysokosc || czyPromien || czyKwadrat;
+                           if (jestZmianaGabarytow)
+                           {
+                               bool rozstawPionowe  = czySzerokosc || czyPromien || czyKwadrat;
+                               bool rozstawPoziome  = czyWysokosc  || czyPromien || czyKwadrat;
+                               bool zmienionoGabaryty = czySzerokosc || czyWysokosc || czyPromien || czyKwadrat;
 
-                                                                    double nowaSzer = Model.Szerokosc;
-                                                                    double nowaWys = Model.Wysokosc;
+                               if (zmienionoGabaryty)
+                               {
+                                   Console.WriteLine(
+                                       $"[GABARYTY] {staraSzer}x{staraWys} -> " +
+                                       $"{Model.Szerokosc}x{Model.Wysokosc}");
 
-                                                                    if (1 > 3)
-                                                                        LineUtils.SkalujShapesDoWymiarowRozciagajacZeStarymiWymiarami(
-                                                                        ShapeService.Shapes, staraSzer, staraWys, nowaSzer, nowaWys);
+                                   await PodzielLinieSymetrycznieAsync(
+                                       ustawTylkoLinie: true,
+                                       pionowe: rozstawPionowe,
+                                       poziome: rozstawPoziome,
+                                       rozciagnijLinie: true
+                                   );
 
-                                                                    if (1 > 3)
-                                                                        await PodzielLinieSymetrycznieAsync(
-                                                            ustawTylkoLinie: true,
-                                                            pionowe: rozstawPionowe,
-                                                            poziome: rozstawPoziome,
-                                                            rozciagnijLinie: rozciagnij);
-                                                                }
+                                   await ZapiszDoRodzica();
+                               }
+                           }
 
-                                                                StateHasChanged();
-                                                            })"
-                                                            Style="flex: 1;" />
+                           StateHasChanged();
+                       })"
+                       Style="flex: 1;" />
 
-                                                            @* ⭐ Zamiast przycisku "calculator" — INOUT_KALKULATOR *@
-                                                            <INOUT_KALKULATOR @bind-Wynik="Model.EditableProperties[index].Value"
-                                                                                _paddingTop="0" />
-                                                                                                                            </div>
+                            @* ⭐ Zamiast przycisku "calculator" — INOUT_KALKULATOR *@
+                            <INOUT_KALKULATOR @bind-Wynik="Model.EditableProperties[index].Value"
+                                                _paddingTop="0" />
+                                                                                                                            
+                                                                            </div>
                                 }
                             else
                             {
@@ -177,10 +191,10 @@ else
                 </AntDesign.Button>
             </div>
 
-                        <div style="max-height: 400px; overflow-y: auto; padding: 2px; margin-bottom: 15px;">
-                @{
-                                int licznikPion = 0;
-                            }
+                <div style="max-height: 400px; overflow-y: auto; padding: 2px; margin-bottom: 15px;">
+                    @{
+                        int licznikPion = 0;
+                    }
 
                             @foreach (var grupa in liniePionowe)
                             {
@@ -333,7 +347,7 @@ else
 
                                                 <AntDesign.InputNumber Value="@Model.GetPropertyValue(index)"
                                                                        ValueChanged="@(async (double value) =>
-                                                                                                                                                                                                                         await HandleLiniaPoziomaChange(index, value))"
+                                                                await HandleLiniaPoziomaChange(index, value))"
                                                    Style="flex: 1; min-width: 90px; height: 32px;" />
 
                                                 @* ⭐ Zamiast przycisku "calculator" — INOUT_KALKULATOR *@
@@ -653,6 +667,9 @@ else
     [Parameter]
     public EventCallback<ConstWlasciwosciOkna> OnSave { get; set; }
 
+    [Parameter]
+    public LimityWymiarowOkna Limity { get; set; } = new LimityWymiarowOkna(150, 6500, 150, 6500);
+
     private bool jestZmianaGabarytow = false;
 
     // ⭐ Wewnętrzna kopia robocza – NIGDY nie mutujemy Model
@@ -664,16 +681,77 @@ else
         {
             // ⭐ Kopia przy każdej zmianie Model z zewnątrz
             _modelRoboczy = Model.DeepCopy();
+
         }
     }
 
+    public record LimityWymiarowOkna(
+    double SzerokoscMin,
+    double SzerokoscMax,
+    double WysokoscMin,
+    double WysokoscMax)
+{
+    public double PromienMin => SzerokoscMin / 2.0;
+    public double PromienMax => SzerokoscMax / 2.0;
+    public double KwadratMin => Math.Max(SzerokoscMin, WysokoscMin);
+    public double KwadratMax => Math.Min(SzerokoscMax, WysokoscMax);
+
+    public (double Min, double Max) DlaEtykiety(string? label)
+    {
+        var lbl = label?.Trim().ToLowerInvariant() ?? "";
+
+        if (lbl.StartsWith("szerokość"))  return (SzerokoscMin, SzerokoscMax);
+        if (lbl.StartsWith("wysokość"))   return (WysokoscMin, WysokoscMax);
+        if (lbl.StartsWith("promień okna")) return (PromienMin, PromienMax);
+        if (lbl.StartsWith("wymiar okna kwadratowego")) return (KwadratMin, KwadratMax);
+
+        Console.WriteLine($"Nieznana etykieta: '{label}'");
+
+        return (double.MinValue, double.MaxValue);
+    }
+}
+
+    private (double Min, double Max) GetLimitsForIndex(int index)
+    {
+        var lbl = Model.EditableProperties[index].Label?.Trim().ToLowerInvariant() ?? "";
+
+        bool czySzerokosc = lbl.StartsWith("szerokość");
+        bool czyWysokosc = lbl.StartsWith("wysokość");
+        bool czyPromien = lbl.StartsWith("promień okna");
+        bool czyKwadrat = lbl.StartsWith("wymiar okna kwadratowego");
+
+        double szerMin = (double)Model.WybranyModel.KonstrMinSzer;
+        double szerMax = (double)Model.WybranyModel.KonstrMaxSzer;
+        double wysMin = (double)Model.WybranyModel.KonstrMinWys;
+        double wysMax = (double)Model.WybranyModel.KonstrMaxWys;
+
+        // Promień = 1/2 szerokości -> ograniczenia promienia wynikają z szerokości
+        double promienMin = szerMin / 2.0;
+        double promienMax = szerMax / 2.0;
+
+        // Kwadrat: bok musi spełniać OBA ograniczenia (szer. i wys.)
+        double kwadratMin = Math.Max(szerMin, wysMin);
+        double kwadratMax = Math.Min(szerMax, wysMax);
+
+        if (czySzerokosc) return (szerMin, szerMax);
+        if (czyWysokosc) return (wysMin, wysMax);
+        if (czyPromien) return (promienMin, promienMax);
+        if (czyKwadrat) return (kwadratMin, kwadratMax);
+
+        return (double.MinValue, double.MaxValue);
+    }
+
+
     public async Task ZapiszDoRodzica()
     {
-        if (_modelRoboczy == null) return;
+        if (Model == null)
+            return;
 
-        // ⭐ Przekaż kopię roboczą – rodzic decyduje, czy ją przyjąć
+        _modelRoboczy = Model.DeepCopy();
+
         await OnSave.InvokeAsync(_modelRoboczy.DeepCopy());
     }
+
 
     protected override async Task OnInitializedAsync()
     {
@@ -1157,10 +1235,46 @@ else
             }
         }
 
+
+        // 1. Ustal styczność pionowych i poziomych
         if (rozciagnijLinie)
         {
-            PropagujStycznoscPionowychDoPoziomych(grupyPionowe, grupyPoziome);
+            PropagujStycznoscPionowychDoPoziomych(
+                grupyPionowe,
+                grupyPoziome);
         }
+
+        // 2. Przenieś nowe współrzędne z Model do Shapes
+        SynchronizujShapesZModelem();
+
+        // 3. Napraw linie zdegenerowane
+        NaprawZdegenerowaneLinie(
+            ShapeService.Shapes,
+            Model.Szerokosc,
+            Model.Wysokosc);
+
+        // 4. Rozciągnij linie do nowych granic geometrii
+        if (rozciagnijLinie)
+        {
+            Console.WriteLine(
+                "📐 PodzielLinie: dopasowanie długości linii do nowej geometrii");
+
+            await LineUtils.ExtendOrShortenLinesWithTangencyAsync(
+                ShapeService.Shapes, 0.5);
+
+            await LineUtils.ShortenLinesInsideShapes(
+                ShapeService.Shapes, 1);
+        }
+
+        // 5. Pobierz rzeczywiste współrzędne z Shapes do Model
+        AktualizujModelZShapes();
+
+        // 6. Odśwież widok i przekaż aktualny model do rodzica
+        StateHasChanged();
+
+        if (!ustawTylkoLinie)
+            await ZapiszDoRodzica();
+
 
         NaprawZdegenerowaneLinie(ShapeService.Shapes, Model.Szerokosc, Model.Wysokosc);
 
