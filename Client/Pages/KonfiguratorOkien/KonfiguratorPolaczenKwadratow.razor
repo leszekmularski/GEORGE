@@ -114,8 +114,8 @@
     }
 
     /* ==========================================================
-                                                   GŁÓWNY STICKY PANEL
-                                                   ========================================================== */
+                                                       GŁÓWNY STICKY PANEL
+                                                       ========================================================== */
 
     .connection-sticky-panel {
         position: sticky;
@@ -130,8 +130,8 @@
 
 
     /* ==========================================================
-                                                   GÓRNY PASEK
-                                                   ========================================================== */
+                                                       GÓRNY PASEK
+                                                       ========================================================== */
 
     .connection-main-toolbar {
         display: flex;
@@ -143,8 +143,8 @@
 
 
     /* ==========================================================
-                                                   ZAPIS
-                                                   ========================================================== */
+                                                       ZAPIS
+                                                       ========================================================== */
 
     .connection-save-group {
         display: flex;
@@ -173,8 +173,8 @@
 
 
     /* ==========================================================
-                                                   NARZĘDZIA
-                                                   ========================================================== */
+                                                       NARZĘDZIA
+                                                       ========================================================== */
 
     .connection-tools {
         display: flex;
@@ -187,8 +187,8 @@
 
 
     /* ==========================================================
-                                                   GRUPA NARZĘDZI
-                                                   ========================================================== */
+                                                       GRUPA NARZĘDZI
+                                                       ========================================================== */
 
     .tool-group {
         display: flex;
@@ -215,8 +215,8 @@
 
 
     /* ==========================================================
-                                                   USTAWIENIE PRECYZJI
-                                                   ========================================================== */
+                                                       USTAWIENIE PRECYZJI
+                                                       ========================================================== */
 
     .tool-setting-group {
         padding-left: 10px;
@@ -237,8 +237,8 @@
 
 
     /* ==========================================================
-                                                   PASEK PODGLĄDU
-                                                   ========================================================== */
+                                                       PASEK PODGLĄDU
+                                                       ========================================================== */
 
     .connection-preview-toolbar {
         display: grid;
@@ -252,8 +252,8 @@
 
 
     /* ==========================================================
-                                                   TYTUŁ PODGLĄDU
-                                                   ========================================================== */
+                                                       TYTUŁ PODGLĄDU
+                                                       ========================================================== */
 
     .preview-heading {
         display: flex;
@@ -271,8 +271,8 @@
 
 
     /* ==========================================================
-                                                   OSTRZEŻENIE
-                                                   ========================================================== */
+                                                       OSTRZEŻENIE
+                                                       ========================================================== */
 
     .preview-warning {
         display: flex;
@@ -290,8 +290,8 @@
 
 
     /* ==========================================================
-                                                   PRZYCISKI PODGLĄDU
-                                                   ========================================================== */
+                                                       PRZYCISKI PODGLĄDU
+                                                       ========================================================== */
 
     .preview-actions {
         display: flex;
@@ -306,8 +306,8 @@
 
 
     /* ==========================================================
-                                                   STATUS
-                                                   ========================================================== */
+                                                       STATUS
+                                                       ========================================================== */
 
     .status-message {
         display: flex;
@@ -325,8 +325,8 @@
 
 
     /* ==========================================================
-                                                   PUSTY SVG
-                                                   ========================================================== */
+                                                       PUSTY SVG
+                                                       ========================================================== */
 
     .svg-empty-state {
         display: flex;
@@ -339,8 +339,8 @@
 
 
     /* ==========================================================
-                                                   RESPONSYWNOŚĆ
-                                                   ========================================================== */
+                                                       RESPONSYWNOŚĆ
+                                                       ========================================================== */
 
     @@media (max-width: 1200px) {
         .connection-main-toolbar {
@@ -1042,7 +1042,22 @@
                     const pt = svg.createSVGPoint();
                     pt.x = bbox.x + bbox.width / 2;
                     pt.y = bbox.y + bbox.height / 2;
-                    return pt.matrixTransform(el.getCTM());
+
+                    // ✅ getCTM() = element → piksele viewportu
+                    //    svg.getCTM() = viewBox → piksele viewportu
+                    //    inverse(svg.getCTM()) = piksele → viewBox
+                    //    matrix = inverse(svg.getCTM()) * el.getCTM() = element → viewBox
+                    const svgCTM = svg.getCTM();
+                    if (!svgCTM) return { x: pt.x, y: pt.y };
+
+                    const inverseSvgCTM = svgCTM.inverse();
+                    const elCTM = el.getCTM();
+                    if (!elCTM) return { x: pt.x, y: pt.y };
+
+                    const matrix = inverseSvgCTM.multiply(elCTM);
+                    const world = pt.matrixTransform(matrix);
+
+                    return { x: world.x, y: world.y };
                 };
 
                 // ===== MACIERZ MODEL1 =====
@@ -3410,8 +3425,15 @@
                 const svg = getSvg();
                 if (!svg || !wrapper) return null;
 
+                // ✅ Fallback: jeśli wrapper nie ma transform, zwróć identyczność
                 const consolidated = wrapper.transform.baseVal.consolidate();
-                const source = consolidated ? consolidated.matrix : svg.createSVGMatrix();
+                if (!consolidated) {
+                    // Brak transform – zwróć identyczność
+                    const identity = svg.createSVGMatrix();
+                    return identity;
+                }
+
+                const source = consolidated.matrix;
                 const copy = svg.createSVGMatrix();
                 copy.a = source.a; copy.b = source.b;
                 copy.c = source.c; copy.d = source.d;
@@ -3529,7 +3551,8 @@
 
             helper.getModelsGroupTransform = function () {
                 const group = getModelsGroup();
-                return group ? (group.getAttribute("transform") || "") : null;
+                // ✅ Zwracaj "" zamiast null – C# nie musi obsługiwać null
+                return group ? (group.getAttribute("transform") || "") : "";
             };
 
             // Reset/odtworzenie transformacji WSPÓLNEJ grupy CAD.
@@ -4252,15 +4275,15 @@
 
                                     <div class="tool-setting">
 
-                                        <label>
+                                        <label @onclick="() => precyzjaPrzesuwania = 1f">
                                             Precyzja przesuwania:
                                         </label>
 
                                         <AntDesign.InputNumber @bind-Value="precyzjaPrzesuwania"
                                                                Min="0"
                                                                Max="50"
+                                                               Step="9"
                                                                Style="width: 60px;" />
-
                                     </div>
 
                                 </div>
@@ -4574,7 +4597,7 @@
                                 <Tooltip Title="Pomniejsz">
                                     <Button Icon="@IconType.Outline.ZoomOut" OnClick="ZoomOutObj" Class="btn-sm btn-move" />
                                 </Tooltip>
-                                <label class="ms-2">Precyzja przesuwania:</label>
+                                <label class="ms-2" @onclick="() => precyzjaPrzesuwania = 1f">Precyzja przesuwania:</label>
                                 <AntDesign.InputNumber @bind-Value="precyzjaPrzesuwania" Min="0" Max="50" Style="width: 60px;" />
 
                                 <Tooltip Placement="@Placement.BottomCenter" Title="Pomiar odległości">
@@ -4772,7 +4795,7 @@
     private List<KonfModele>? ListaModeli;
     private List<KonfSystem>? KonfiguracjeSystemu;
     private float precyzjaPrzesuwania = 10;
-    private int precyzjaZapisu = 1;
+    private int precyzjaZapisu = 0;
     private string BladKonfiguracji = string.Empty;
     private string BladKonfiguracjiStyczne = string.Empty;
 
@@ -5127,7 +5150,7 @@
             var result = await response.Content.ReadFromJsonAsync<MVCKonfModele>();
             if (result?.KonfSystem == null || result.KonfSystem.Count == 0)
             {
-                BladKonfiguracji = "Brak danych powiązanych";
+                BladKonfiguracji = "Brak danych powiązanych. Sprawdź czy model jest poprawnie zapisany!";
                 Console.WriteLine(BladKonfiguracji);
                 return;
             }
@@ -5643,9 +5666,11 @@
                 orientacjaBazowa.OdbicieLewoPrawo;
 
             // Zapamiętujemy dokładną transformację całej grupy modeli.
-            string? transformacjaBazowa =
-                await JSRuntime.InvokeAsync<string?>(
-                    "svgHelper.getModelsGroupTransform");
+            // string? transformacjaBazowa =
+            //     await JSRuntime.InvokeAsync<string?>(
+            //         "svgHelper.getModelsGroupTransform");
+            string transformacjaBazowa = await JSRuntime.InvokeAsync<string>(
+                    "svgHelper.getModelsGroupTransform") ?? "";
 
             if (transformacjaBazowa == null)
             {
@@ -5887,16 +5912,16 @@
         //
         // Odwrotność (przywrócenie) jest w ZaladujDaneModalEdycji.
         //
-        if (boolStyczny &&
-            (NormalizujStrone(strona) == "dół" ||
-             NormalizujStrone(strona) == "dol"))
-        {
-            Console.WriteLine(
-                $"[SavePosition] STYCZNE/DÓŁ: Y przed={przesuniecieY}, " +
-                $"rectHeight={StyczneRectHeight}");
-            przesuniecieY += StyczneRectHeight;
-            Console.WriteLine($"[SavePosition] STYCZNE/DÓŁ: Y po={przesuniecieY}");
-        }
+        // if (boolStyczny &&
+        //     (NormalizujStrone(strona) == "dół" ||
+        //      NormalizujStrone(strona) == "dol"))
+        // {
+        //     Console.WriteLine(
+        //         $"[SavePosition] STYCZNE/DÓŁ: Y przed={przesuniecieY}, " +
+        //         $"rectHeight={StyczneRectHeight}");
+        //     przesuniecieY += StyczneRectHeight;
+        //     Console.WriteLine($"[SavePosition] STYCZNE/DÓŁ: Y po={przesuniecieY}");
+        // }
 
         // Korekta słupka stałego jest wykonywana dopiero teraz, ponieważ
         // SavePosition zna konkretną stronę zapisywanego połączenia.
@@ -6530,6 +6555,13 @@
         double osPionowa = pierwszyModel.PionOsSymetrii ?? 0;
         double poziomDol = pierwszyModel.PoziomDol ?? 0;
 
+
+        Console.WriteLine(
+            $"[PrzeliczSlupkaStalegoDoZapisu] Słupek stały: " +
+            $"PoziomDol={poziomDol:F3}, " +
+            $"PoziomOsSymetrii={osPozioma:F3}, " +
+            $"PionOsSymetrii={osPionowa:F3}");
+
         double zapisY;
 
         switch (stronaNorm)
@@ -6565,10 +6597,10 @@
                 zapisY = fizY - osOdniesieniaDol;
 
                 Console.WriteLine(
-                    "[SŁUPEK STAŁY - DÓŁ]\n" +
-                    $"PoziomDol: {poziomDol:F3}\n" +
-                    $"PoziomOsSymetrii: {osPozioma:F3}\n" +
-                    $"Oś odniesienia: {osOdniesieniaDol:F3}\n" +
+                    "[SŁUPEK STAŁY - DÓŁ] " +
+                    $"PoziomDol: {poziomDol:F3} " +
+                    $"PoziomOsSymetrii: {osPozioma:F3} " +
+                    $"Oś odniesienia: {osOdniesieniaDol:F3} " +
                     $"Obliczenie: {fizY:F3} - {osOdniesieniaDol:F3}");
 
                 break;

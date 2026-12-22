@@ -1,4 +1,5 @@
-﻿using GEORGE.Server;
+﻿using DocumentFormat.OpenXml.Drawing.Spreadsheet;
+using GEORGE.Server;
 using GEORGE.Shared.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -82,10 +83,54 @@ public class KonfSystemController : ControllerBase
     [HttpDelete("{id}")]
     public async Task<IActionResult> Delete(int id)
     {
+        // 1. Znajdź konfigurację
         var konf = await _context.KonfSystem.FindAsync(id);
-        if (konf == null) return NotFound();
+
+        if (konf == null)
+            return NotFound();
+
+        // 2. Usuń powiązanie KonfPolaczenie, jeśli istnieje
+        var konfP = await _context.KonfPolaczenie
+            .SingleOrDefaultAsync(b => b.RowIdModelu == konf.RowId);
+
+        if (konfP != null)
+        {
+            _context.KonfPolaczenie.Remove(konfP);
+        }
+
+        // 3. Znajdź wszystkie elementy KonfModeleElementy
+        var konfModeleElementy = await _context.KonfModeleElementy
+            .Where(x => x.RowIdElement == konf.RowId)
+            .ToListAsync();
+
+        // 4. Pobierz identyfikatory powiązanych modeli
+        var rowIdsKonfModele = konfModeleElementy
+            .Select(x => x.RowIdKonfModele)
+            .Distinct()
+            .ToList();
+
+        // 5. Usuń powiązane modele
+        var konfModele = await _context.KonfModele
+            .Where(x => rowIdsKonfModele.Contains(x.RowId))
+            .ToListAsync();
+
+        if (konfModele.Any())
+        {
+            _context.KonfModele.RemoveRange(konfModele);
+        }
+
+        // 6. Usuń elementy konfiguracji
+        if (konfModeleElementy.Any())
+        {
+            _context.KonfModeleElementy.RemoveRange(konfModeleElementy);
+        }
+
+        // 7. Usuń konfigurację
         _context.KonfSystem.Remove(konf);
+
+        // 8. Zapisz zmiany
         await _context.SaveChangesAsync();
+
         return NoContent();
     }
 }

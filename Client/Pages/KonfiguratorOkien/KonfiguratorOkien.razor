@@ -76,6 +76,7 @@
         }
 </style>
 
+<script src="https://cdn.jsdelivr.net/npm/svgpath@2.6.0/svgpath.min.js"></script>
 
 <script>
 
@@ -103,61 +104,70 @@
         updateSvgZoom();
         }
 
-        function fitSvgToContent() {
-            console.log("🔍 Dopasowuję SVG do zawartości i koryguję współrzędne...");
+            function fitSvgToContent() {
+        console.log("🔍 Dopasowuję SVG do zawartości...");
 
-            const group = document.getElementById("rotate-group");
-            if (!group) {
-                console.error("❌ Nie znaleziono grupy 'rotate-group'");
-                return;
-            }
+        const group = document.getElementById("rotate-group");
+        if (!group) { console.error("❌ Brak #rotate-group"); return; }
 
-            const svg = group.closest("svg");
-            if (!svg) {
-                console.error("❌ Nie znaleziono elementu SVG");
-                return;
-            }
+        const svg = group.closest("svg");
+        if (!svg) { console.error("❌ Brak <svg>"); return; }
 
-            // 1. Zapisz aktualną transformację
-            const originalTransform = group.getAttribute("transform") || "";
-
-            // 2. Tymczasowo usuń transformację, aby uzyskać prawdziwy bounding box
-            group.removeAttribute("transform");
-            const bbox = group.getBBox();
-
-            // 3. Przywróć transformację
-            group.setAttribute("transform", originalTransform);
-
-            // 4. Oblicz minimalne wartości współrzędnych
-            const minX = bbox.x;
-            const minY = bbox.y;
-            const margin = 10;
-
-            // 5. Oblicz potrzebną korektę pozycji
-            const correctionX = -minX + margin;
-            const correctionY = -minY + margin;
-
-            // 6. Oblicz nowe wymiary
-            const newWidth = bbox.width + 2 * margin;
-            const newHeight = bbox.height + 2 * margin;
-
-            // 7. Ustaw viewBox zaczynający się od (0,0)
-            svg.setAttribute("viewBox", `0 0 ${newWidth} ${newHeight}`);
-
-            // 8. Zastosuj korektę pozycji
-            applyAbsoluteGroupTranslation(group, correctionX, correctionY);
-
-            // 9. Zresetuj zoom
-            zoomLevel = 1;
-            svg.style.transform = "scale(1)";
-
-            console.log(`✅ Wszystkie współrzędne >= ${margin}`);
-            console.log(`✅ Nowy viewBox: 0 0 ${newWidth} ${newHeight}`);
-            console.log(`✅ Korekta: X=${correctionX}, Y=${correctionY}`);
-
-            // 10. Aktualizuj prowadnice
-            updateGuideValues();
+        // 🔥 1. Wypal transformacje (na oryginale)
+        if (typeof bakeAllSvgTransforms === "function") {
+            try { bakeAllSvgTransforms(svg); } catch (e) { console.warn("bake error:", e); }
         }
+
+        // 🔥 2. Przesuń do dodatniej ćwiartki (minX=0, minY=0)
+        if (typeof normalizeSvgToPositiveQuadrant === "function") {
+            try { normalizeSvgToPositiveQuadrant(svg); } catch (e) { console.warn("normalize error:", e); }
+        }
+
+        // 3. Bbox rysunku (bez prowadnic) – teraz w dodatniej ćwiartce
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        let count = 0;
+
+        group.querySelectorAll("line, path, circle, rect, ellipse, polygon, polyline").forEach(el => {
+            if (el.id && el.id.startsWith("guide-line")) return;
+            let bbox;
+            try { bbox = el.getBBox(); } catch (e) { return; }
+            if (!bbox || (bbox.width === 0 && bbox.height === 0)) return;
+
+            if (bbox.x < minX) minX = bbox.x;
+            if (bbox.y < minY) minY = bbox.y;
+            if (bbox.x + bbox.width > maxX) maxX = bbox.x + bbox.width;
+            if (bbox.y + bbox.height > maxY) maxY = bbox.y + bbox.height;
+            count++;
+        });
+
+        if (!isFinite(minX) || !isFinite(minY) || !isFinite(maxX) || !isFinite(maxY) ||
+            maxX <= minX || maxY <= minY) {
+            console.warn("⚠️ fitSvgToContent: nieprawidłowy bbox – pomijam");
+            return;
+        }
+
+        const margin = 10;
+        // ✅ viewBox zaczyna się od (0, 0) – rysunek w dodatniej ćwiartce
+        const vbX = 0;
+        const vbY = 0;
+        const vbW = maxX + margin;
+        const vbH = maxY + margin;
+
+        svg.setAttribute("viewBox", `${vbX} ${vbY} ${vbW} ${vbH}`);
+        svg.setAttribute("width",  vbW);
+        svg.setAttribute("height", vbH);
+        svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+
+        zoomLevel = 1;
+        svg.style.transform = "";
+        svg.style.transformOrigin = "";
+
+        console.log(`✅ viewBox: ${vbX} ${vbY} ${vbW.toFixed(2)} ${vbH.toFixed(2)} (${count} el.)`);
+
+        try { if (typeof fixGuidesToDrawing === "function") fixGuidesToDrawing(); } catch (e) {}
+        try { if (typeof updateGuideValues === "function") updateGuideValues(); } catch (e) {}
+    }
+        
 
         function applyAbsoluteGroupTranslation(group, tx, ty) {
             // Pobierz aktualny obrót
@@ -185,24 +195,79 @@
         }
 
 
-        function updateSvgZoom() {
-        let svgContainer = document.querySelector(".scaled-svg");
-        let svg = svgContainer.querySelector("svg");
+            // Zapamiętujemy bazowy viewBox (po fitSvgToContent / bake)
+    window._baseViewBox = window._baseViewBox || null;
 
-        if (!svg) {
-        console.error("❌ Nie znaleziono rysunku SVG!");
-        return;
+    function _getBaseViewBox(svg) {
+        if (window._baseViewBox) return window._baseViewBox;
+        const vb = svg.viewBox.baseVal;
+        if (vb && vb.width > 0 && vb.height > 0) {
+            window._baseViewBox = { x: vb.x, y: vb.y, w: vb.width, h: vb.height };
+            return window._baseViewBox;
         }
-
-        // 🔥 Skalowanie poprzez `transform: scale()`
-        svg.style.transform = `scale(${zoomLevel})`;
-        svg.style.transformOrigin = "center";
-
-        console.log(`✅ Nowy poziom zoomu: ${zoomLevel}`);
-
-        // 🔄 Aktualizacja wartości prowadnic
-        updateGuideValues();
+        const attr = svg.getAttribute("viewBox");
+        if (attr) {
+            const p = attr.trim().split(/[\s,]+/).map(Number);
+            if (p.length === 4 && p.every(n => !isNaN(n))) {
+                window._baseViewBox = { x: p[0], y: p[1], w: p[2], h: p[3] };
+                return window._baseViewBox;
+            }
         }
+        return null;
+    }
+
+    function updateSvgZoom() {
+        const svg = document.querySelector(".scaled-svg svg");
+        if (!svg) { console.error("❌ Brak SVG"); return; }
+
+        const base = _getBaseViewBox(svg);
+        if (!base) { console.warn("⚠️ Brak base viewBox – pomijam zoom"); return; }
+
+        // Skalowanie viewBox: zoomLevel > 1 => mniejszy viewBox => powiększenie
+        const newW = base.w / zoomLevel;
+        const newH = base.h / zoomLevel;
+
+        // 🔥 KLUCZ: środek pozostaje ten sam, ale rysunek NIE ucieka –
+        //    viewBox zaczyna się w tym samym miejscu (x, y),
+        //    więc rysunek jest w lewym górnym rogu i rośnie w prawo/dół.
+        svg.setAttribute("viewBox", `${base.x} ${base.y} ${newW} ${newH}`);
+
+        // Usuń ewentualny transform z SVG
+        svg.style.transform = "";
+        svg.style.transformOrigin = "";
+
+        console.log(`🔍 Zoom: ${zoomLevel.toFixed(2)}x, viewBox: ${base.x} ${base.y} ${newW.toFixed(2)} ${newH.toFixed(2)}`);
+
+        try { if (typeof updateGuideValues === "function") updateGuideValues(); } catch (e) {}
+    }
+
+    function zoomInSvg() {
+        console.log("🔍 Powiększam");
+        zoomLevel *= zoomFactor;
+        updateSvgZoom();
+    }
+
+    function zoomOutSvg() {
+        console.log("🔎 Pomniejszam");
+        zoomLevel /= zoomFactor;
+        updateSvgZoom();
+    }
+
+    // Reset zoomu – przywraca bazowy viewBox
+    function resetZoomSvg() {
+        const svg = document.querySelector(".scaled-svg svg");
+        if (!svg) return;
+        zoomLevel = 1;
+        const base = _getBaseViewBox(svg);
+        if (base) {
+            svg.setAttribute("viewBox", `${base.x} ${base.y} ${base.w} ${base.h}`);
+        }
+        svg.style.transform = "";
+        svg.style.transformOrigin = "";
+        console.log("✅ Zoom zresetowany");
+        try { if (typeof updateGuideValues === "function") updateGuideValues(); } catch (e) {}
+    }
+
 
         function enableDrag() {
         console.log("🔧 enableDrag uruchomiony!");
@@ -319,7 +384,11 @@
             "guide-line-horizontal-liniaSzklenia": "Pozioma linia szkła",
             "guide-line-horizontal-okucie": "Pozioma linia OKUCIA",
             "guide-line-horizontal-dormas": "Pozioma linia DORMAS",
-            "guide-line-horizontal-OsSymetrii": "Oś ruchomego słupka"
+            "guide-line-horizontal-OsSymetrii": "Oś ruchomego słupka",
+            "guide-line-verticalDodatkowa4" : "Pionowa linia dodatkowa 4",
+            "guide-line-verticalDodatkowa5" : "Pionowa linia dodatkowa 5",
+            "guide-line-horizontal-dodatkowa6" : "Pozioma linia dodatkowa 6",
+            "guide-line-horizontal-dodatkowa7" : "Pozioma linia dodatkowa 7"
         };
 
 
@@ -756,25 +825,370 @@
         }
 
 
-            function getUpdatedSvg() {
-        let svg = document.querySelector(".scaled-svg svg");
+            async function getUpdatedSvg() {
+        const svg = document.querySelector(".scaled-svg svg");
         if (!svg) {
-            console.error("❌ getUpdatedSvg: nie znaleziono SVG!");
-            return "";
+            throw new Error("Nie znaleziono głównego elementu SVG.");
         }
 
-        // =========================================================
-        // KROK 1: PRAWDZIWY bbox rysunku (bez prowadnic) — z LIVE DOM
-        // =========================================================
-        // getBBox() działa tylko na elementach podpiętych do DOM,
-        // dlatego liczymy PRZED klonowaniem.
+        console.log("======================================");
+        console.log("🚀 ROZPOCZĘCIE AKTUALIZACJI SVG");
+        console.log("======================================");
+
+        // 0. 🔥 Wypal transformacje na oryginale
+        if (typeof bakeAllSvgTransforms === "function") {
+            try {
+                const bakeResult = bakeAllSvgTransforms(svg);
+                if (bakeResult.errors > 0) {
+                    console.warn(`⚠️ Wypalanie zakończone z ${bakeResult.errors} błędami`);
+                }
+            } catch (e) {
+                console.warn("bakeAllSvgTransforms error:", e);
+            }
+        }
+
+        // 0b. 🔥 Przesuń do dodatniej ćwiartki – TYLKO jeśli SVG jest widoczne
+        //     (jeśli SVG jest w nieaktywnej zakładce, getBBox() zwraca 0 – pomijamy)
+        let isVisible = false;
+        try {
+            const rect = svg.getBoundingClientRect();
+            isVisible = rect.width > 0 && rect.height > 0;
+        } catch (e) { isVisible = false; }
+
+        if (isVisible && typeof normalizeSvgToPositiveQuadrant === "function") {
+            try {
+                const result = normalizeSvgToPositiveQuadrant(svg);
+                console.log(`normalizeSvgToPositiveQuadrant: ${result}`);
+            } catch (e) {
+                console.warn("normalize error:", e);
+            }
+        } else {
+            console.log("ℹ️ SVG niewidoczne – pomijam normalizeSvgToPositiveQuadrant");
+        }
+
+        // 1. Grupa geometrii
         const group = svg.querySelector("#rotate-group") || svg;
 
+        // 2. Normalizacja width/height
+        const widthValue = parseSvgNumber(svg.getAttribute("width"));
+        const heightValue = parseSvgNumber(svg.getAttribute("height"));
+
+        if (widthValue <= 0 || heightValue <= 0) {
+            throw new Error(`Nieprawidłowe wymiary SVG: ${widthValue} x ${heightValue}`);
+        }
+
+        // 3. 🔥 BBox rysunku – z getBBox(), ale z fallbackiem na viewBox
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-        let elCount = 0;
+        let count = 0;
 
         group.querySelectorAll("line, path, circle, rect, ellipse, polygon, polyline").forEach(el => {
-            // ⛔ pomiń prowadnice i inne pomocnicze
+            if (el.id && el.id.startsWith("guide-line")) return;
+            let bbox;
+            try { bbox = el.getBBox(); } catch (e) { return; }
+            if (!bbox || (bbox.width === 0 && bbox.height === 0)) return;
+
+            if (bbox.x < minX) minX = bbox.x;
+            if (bbox.y < minY) minY = bbox.y;
+            if (bbox.x + bbox.width > maxX) maxX = bbox.x + bbox.width;
+            if (bbox.y + bbox.height > maxY) maxY = bbox.y + bbox.height;
+            count++;
+        });
+
+        // 🔥 FALLBACK: jeśli getBBox() zwraca 0 (SVG w nieaktywnej zakładce),
+        //    użyj viewBox jako bbox
+        if (count === 0 || !isFinite(minX) || !isFinite(minY) || !isFinite(maxX) || !isFinite(maxY) ||
+            maxX <= minX || maxY <= minY) {
+            console.warn("⚠️ getBBox() zwraca 0 – używam viewBox jako fallback");
+
+            const vb = svg.getAttribute("viewBox");
+            if (vb) {
+                const parts = vb.trim().split(/[\s,]+/).map(Number);
+                if (parts.length === 4 && parts.every(n => !isNaN(n))) {
+                    minX = parts[0];
+                    minY = parts[1];
+                    maxX = parts[0] + parts[2];
+                    maxY = parts[1] + parts[3];
+                    count = 1;
+                    console.log(`📐 Fallback viewBox: minX=${minX}, minY=${minY}, maxX=${maxX}, maxY=${maxY}`);
+                }
+            }
+        }
+
+        if (count === 0) {
+            throw new Error("Nie udało się obliczyć bboxa rysunku (getBBox() i viewBox zwracają 0).");
+        }
+
+        const drawingBBox = { minX, minY, maxX, maxY };
+        const drawingWidth = maxX - minX;
+        const drawingHeight = maxY - minY;
+
+        console.log("📐 BBOX RYSUNKU:", drawingBBox);
+        console.log(`📐 WYMIARY RYSUNKU: ${drawingWidth.toFixed(2)} x ${drawingHeight.toFixed(2)} (${count} el.)`);
+
+        // 4. Klonowanie SVG
+        const clonedSvg = svg.cloneNode(true);
+
+        // 5. Wypalenie transformacji na klonie
+        const bakeResult = bakeAllSvgTransforms(clonedSvg);
+        if (bakeResult.errors > 0) {
+            console.warn(`⚠️ Wypalanie klona zakończone z ${bakeResult.errors} błędami`);
+        }
+
+        // 6. Kontrola – nie powinno być już transformacji
+        const remainingTransforms = clonedSvg.querySelectorAll("[transform]").length;
+        if (remainingTransforms > 0) {
+            console.warn(`⚠️ Pozostało ${remainingTransforms} transformacji – usuwam awaryjnie`);
+            clonedSvg.querySelectorAll("[transform]").forEach(el => el.removeAttribute("transform"));
+        }
+
+        // 7. ✅ ViewBox – zawsze od (0, 0)
+        const margin = 10;
+        const viewBoxX = 0;
+        const viewBoxY = 0;
+        const viewBoxWidth = maxX + margin;
+        const viewBoxHeight = maxY + margin;
+
+        if (!Number.isFinite(viewBoxWidth) || !Number.isFinite(viewBoxHeight) ||
+            viewBoxWidth <= 0 || viewBoxHeight <= 0) {
+            throw new Error("Nie można ustawić prawidłowego viewBox SVG.");
+        }
+
+        clonedSvg.setAttribute("viewBox", [
+            svgFormat(viewBoxX),
+            svgFormat(viewBoxY),
+            svgFormat(viewBoxWidth),
+            svgFormat(viewBoxHeight)
+        ].join(" "));
+
+        // 8. Width/height
+        clonedSvg.setAttribute("width", svgFormat(viewBoxWidth));
+        clonedSvg.setAttribute("height", svgFormat(viewBoxHeight));
+
+        // 9. preserveAspectRatio
+        clonedSvg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+
+        // 10. Usunięcie transform z <svg>
+        clonedSvg.removeAttribute("transform");
+
+        // 11. Kontrola końcowa
+        const finalViewBox = clonedSvg.getAttribute("viewBox");
+        if (!finalViewBox) {
+            throw new Error("Końcowy SVG nie ma atrybutu viewBox.");
+        }
+
+        console.log("✅ KOŃCOWE PARAMETRY SVG:", {
+            width: clonedSvg.getAttribute("width"),
+            height: clonedSvg.getAttribute("height"),
+            viewBox: finalViewBox,
+            preserveAspectRatio: clonedSvg.getAttribute("preserveAspectRatio"),
+            drawingBBox,
+            transforms: clonedSvg.querySelectorAll("[transform]").length
+        });
+
+        // 12. Serializacja
+        const serializer = new XMLSerializer();
+        const result = serializer.serializeToString(clonedSvg);
+
+        if (!result || !result.includes("<svg")) {
+            throw new Error("Nie udało się wygenerować końcowego SVG.");
+        }
+
+        console.log("✅ SVG GOTOWY, długość:", result.length);
+        return result;
+    }
+
+        function bakeAllSvgTransforms(clonedSvg) {
+        console.log("🔥 bakeAllSvgTransforms: start");
+
+        let baked = 0;
+        let errors = 0;
+
+        function processNode(node, parentMatrix) {
+            const transformAttr = node.getAttribute && node.getAttribute("transform");
+
+            // Pomiń prowadnice – usuń transform, ale nie wypalaj (zostają w układzie SVG)
+            if (node.id && node.id.startsWith("guide-line")) {
+                if (node.hasAttribute && node.hasAttribute("transform")) {
+                    node.removeAttribute("transform");
+                }
+                if (node.children) {
+                    for (const child of node.children) {
+                        processNode(child, parentMatrix);
+                    }
+                }
+                return;
+            }
+
+            // Kumuluj macierz
+            let localMatrix = parentMatrix;
+            if (transformAttr) {
+                const M = parseTransformToMatrix(transformAttr);
+                if (M) {
+                    localMatrix = multiplyMatrices(parentMatrix, M);
+                } else {
+                    console.warn(`⚠️ Nie udało się sparsować transform: "${transformAttr}"`);
+                }
+            }
+
+            const tag = node.tagName ? node.tagName.toLowerCase() : "";
+            const isGeometry = ["line", "circle", "ellipse", "rect", "polygon", "polyline", "path", "text", "image", "use"].includes(tag);
+
+            if (isGeometry) {
+                try {
+                    if (!isIdentityMatrix(localMatrix)) {
+                        bakeElementWithMatrix(node, localMatrix.a, localMatrix.b, localMatrix.c, localMatrix.d, localMatrix.e, localMatrix.f);
+                        baked++;
+                    }
+                    if (node.hasAttribute && node.hasAttribute("transform")) {
+                        node.removeAttribute("transform");
+                    }
+                } catch (err) {
+                    console.error(`❌ Błąd wypalania ${tag}#${node.id}:`, err);
+                    errors++;
+                }
+            } else {
+                // <g> lub inny kontener – usuń transform (dzieci go odziedziczyły)
+                if (node.hasAttribute && node.hasAttribute("transform")) {
+                    node.removeAttribute("transform");
+                }
+                if (node.children) {
+                    for (const child of node.children) {
+                        processNode(child, localMatrix);
+                    }
+                }
+            }
+        }
+
+        const identity = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+        processNode(clonedSvg, identity);
+
+        if (clonedSvg.hasAttribute("transform")) {
+            clonedSvg.removeAttribute("transform");
+        }
+
+        console.log(`✅ bakeAllSvgTransforms: wypalono ${baked}, błędów ${errors}`);
+        return { baked, errors };
+    }
+
+    function multiplyMatrices(A, B) {
+        return {
+            a: A.a * B.a + A.c * B.b,
+            b: A.b * B.a + A.d * B.b,
+            c: A.a * B.c + A.c * B.d,
+            d: A.b * B.c + A.d * B.d,
+            e: A.a * B.e + A.c * B.f + A.e,
+            f: A.b * B.e + A.d * B.f + A.f
+        };
+    }
+
+    function isIdentityMatrix(M) {
+        return Math.abs(M.a - 1) < 1e-9 && Math.abs(M.b) < 1e-9 &&
+               Math.abs(M.c) < 1e-9 && Math.abs(M.d - 1) < 1e-9 &&
+               Math.abs(M.e) < 1e-9 && Math.abs(M.f) < 1e-9;
+    }
+    
+
+        function parseTransformToMatrix(transformString) {
+        if (!transformString) return null;
+
+        // Macierz wynikowa (identyczność)
+        let a = 1, b = 0, c = 0, d = 1, e = 0, f = 0;
+
+        // Kolejność: transformacje w SVG są aplikowane od prawej do lewej,
+        // ale w atrybucie zapisane są od lewej do prawej.
+        // My budujemy macierz wynikową mnożąc od lewej do prawej.
+        const regex = /(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)/g;
+        let match;
+
+        while ((match = regex.exec(transformString)) !== null) {
+            const fn = match[1];
+            const args = match[2].trim().split(/[\s,]+/).map(parseFloat);
+
+            let m = [1, 0, 0, 1, 0, 0]; // identyczność
+
+            switch (fn) {
+                case "matrix":
+                    if (args.length === 6) m = args;
+                    break;
+
+                case "translate": {
+                    const tx = args[0] || 0;
+                    const ty = args[1] || 0;
+                    m = [1, 0, 0, 1, tx, ty];
+                    break;
+                }
+
+                case "scale": {
+                    const sx = args[0] ?? 1;
+                    const sy = args[1] ?? sx;
+                    m = [sx, 0, 0, sy, 0, 0];
+                    break;
+                }
+
+                case "rotate": {
+                    const angle = (args[0] || 0) * Math.PI / 180;
+                    const cx = args[1] || 0;
+                    const cy = args[2] || 0;
+                    const cos = Math.cos(angle);
+                    const sin = Math.sin(angle);
+                    // rotate(angle, cx, cy) = translate(cx,cy) rotate(angle) translate(-cx,-cy)
+                    m = [
+                        cos, sin, -sin, cos,
+                        cx - cos * cx + sin * cy,
+                        cy - sin * cx - cos * cy
+                    ];
+                    break;
+                }
+
+                case "skewX": {
+                    const angle = (args[0] || 0) * Math.PI / 180;
+                    m = [1, 0, Math.tan(angle), 1, 0, 0];
+                    break;
+                }
+
+                case "skewY": {
+                    const angle = (args[0] || 0) * Math.PI / 180;
+                    m = [1, Math.tan(angle), 0, 1, 0, 0];
+                    break;
+                }
+            }
+
+            // Mnożymy: wynik = wynik * m (kolejność aplikacji)
+            // [a c e]   [ma mc me]
+            // [b d f] * [mb md mf]
+            // [0 0 1]   [0  0  1 ]
+            const na = a * m[0] + c * m[1];
+            const nb = b * m[0] + d * m[1];
+            const nc = a * m[2] + c * m[3];
+            const nd = b * m[2] + d * m[3];
+            const ne = a * m[4] + c * m[5] + e;
+            const nf = b * m[4] + d * m[5] + f;
+
+            a = na; b = nb; c = nc; d = nd; e = ne; f = nf;
+        }
+
+        return { a, b, c, d, e, f };
+    }
+
+    function parseSvgNumber(value) {
+        if (value === null || value === undefined) return 0;
+        const n = parseFloat(String(value).replace(/[^\d.\-+eE]/g, ""));
+        return Number.isFinite(n) ? n : 0;
+    }
+
+    function svgFormat(value) {
+        if (!Number.isFinite(value)) return "0";
+        return Number(value.toFixed(6)).toString();
+    }
+
+        function calculateSvgGeometryBBox(svg, group) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        let count = 0;
+
+        const selector = "path, line, circle, rect, ellipse, polygon, polyline";
+
+        group.querySelectorAll(selector).forEach(el => {
+            // Pomiń prowadnice – nie wliczamy ich do bboxa rysunku
             if (el.id && el.id.startsWith("guide-line")) return;
 
             let bbox;
@@ -784,12 +1198,11 @@
             const ctm = el.getCTM();
             if (!ctm) return;
 
-            // transformacja 4 narożników do globalnego układu <svg>
             const corners = [
-                { x: bbox.x,               y: bbox.y },
-                { x: bbox.x + bbox.width,  y: bbox.y },
-                { x: bbox.x,               y: bbox.y + bbox.height },
-                { x: bbox.x + bbox.width,  y: bbox.y + bbox.height }
+                { x: bbox.x,              y: bbox.y },
+                { x: bbox.x + bbox.width, y: bbox.y },
+                { x: bbox.x,              y: bbox.y + bbox.height },
+                { x: bbox.x + bbox.width, y: bbox.y + bbox.height }
             ];
 
             corners.forEach(p => {
@@ -800,77 +1213,22 @@
                 if (tx > maxX) maxX = tx;
                 if (ty > maxY) maxY = ty;
             });
-            elCount++;
+            count++;
         });
 
-        if (!isFinite(minX) || !isFinite(minY) || !isFinite(maxX) || !isFinite(maxY) ||
+        if (count === 0 || !isFinite(minX) || !isFinite(minY) ||
+            !isFinite(maxX) || !isFinite(maxY) ||
             maxX <= minX || maxY <= minY) {
-            console.warn("⚠️ getUpdatedSvg: nieprawidłowy bbox — zwracam oryginalny SVG");
-            return new XMLSerializer().serializeToString(svg);
+            throw new Error("calculateSvgGeometryBBox: nie udało się obliczyć bboxa rysunku.");
         }
 
-        console.log(
-            `📐 getUpdatedSvg: bbox rysunku (${elCount} el.) ` +
-            `X[${minX.toFixed(2)}, ${maxX.toFixed(2)}], Y[${minY.toFixed(2)}, ${maxY.toFixed(2)}]`
-        );
-
-        // =========================================================
-        // KROK 2: Klonuj SVG
-        // =========================================================
-        const clonedSvg = svg.cloneNode(true);
-
-        // naprawa formatu rotate (przecinki → spacje)
-        clonedSvg.querySelectorAll("[transform]").forEach(el => {
-            const t = el.getAttribute("transform");
-            if (t && t.includes("rotate")) {
-                el.setAttribute("transform", t.replace(/,/g, " "));
-            }
-        });
-
-        // =========================================================
-        // KROK 3: Przytnij prowadnice do obszaru rysunku
-        // =========================================================
-        clonedSvg.querySelectorAll("line[id^='guide-line']").forEach(line => {
-            const id = line.id;
-
-            if (id.includes("vertical")) {
-                const x = parseFloat(line.getAttribute("x1"));
-                if (!isFinite(x)) return;
-                const cx = Math.max(minX, Math.min(maxX, x));
-                line.setAttribute("x1", cx);
-                line.setAttribute("x2", cx);
-                line.setAttribute("y1", minY);
-                line.setAttribute("y2", maxY);
-            }
-            else if (id.includes("horizontal")) {
-                const y = parseFloat(line.getAttribute("y1"));
-                if (!isFinite(y)) return;
-                const cy = Math.max(minY, Math.min(maxY, y));
-                line.setAttribute("x1", minX);
-                line.setAttribute("x2", maxX);
-                line.setAttribute("y1", cy);
-                line.setAttribute("y2", cy);
-            }
-        });
-
-        // =========================================================
-        // KROK 4: viewBox ciasno wokół rysunku (z marginesem)
-        // =========================================================
-        const margin = 10;
-        const vbX = minX - margin;
-        const vbY = minY - margin;
-        const vbW = (maxX - minX) + 2 * margin;
-        const vbH = (maxY - minY) + 2 * margin;
-
-        clonedSvg.setAttribute("viewBox", `${vbX} ${vbY} ${vbW} ${vbH}`);
-        clonedSvg.setAttribute("width",  vbW);
-        clonedSvg.setAttribute("height", vbH);
-
-        console.log(`🔲 Nowy viewBox: ${vbX.toFixed(2)} ${vbY.toFixed(2)} ${vbW.toFixed(2)} ${vbH.toFixed(2)}`);
-
-        return new XMLSerializer().serializeToString(clonedSvg);
+        return {
+            minX, minY, maxX, maxY,
+            width: maxX - minX,
+            height: maxY - minY,
+            elementCount: count
+        };
     }
-
 
         function setSvgContent(svgString) {
         let retries = 15; // Więcej prób na wypadek opóźnień Blazora
@@ -980,6 +1338,8 @@
             PionPrawa: verticalGuides["guide-line-verticalMax"] ?? 0,
             PionOsSymetrii: verticalGuides["guide-line-verticalOsSymetrii"] ?? 0,
             PionOdSzybaOdZew: verticalGuides["guide-line-verticalOdlSzyby"] ?? 0,
+            PionDodatkowa4: verticalGuides["guide-line-verticalDodatkowa4"] ?? 0,
+            PionDodatkowa5: verticalGuides["guide-line-verticalDodatkowa5"] ?? 0,
 
             PoziomDol: horizontalGuides["guide-line-horizontal"] ?? 0,
             PoziomGora: horizontalGuides["guide-line-horizontalMax"] ?? 0,
@@ -1677,26 +2037,17 @@
         console.log("🛠️ fixGuidesToDrawing: start");
 
         const svg = document.querySelector(".scaled-svg svg");
-        if (!svg) {
-            console.error("❌ fixGuidesToDrawing: brak SVG");
-            return false;
-        }
+        if (!svg) { console.error("❌ Brak SVG"); return false; }
 
         const group = document.getElementById("rotate-group");
-        if (!group) {
-            console.error("❌ fixGuidesToDrawing: brak #rotate-group");
-            return false;
-        }
+        if (!group) { console.error("❌ Brak #rotate-group"); return false; }
 
-        // ----------------------------------------------------------
-        // 1. Bbox rysunku (bez prowadnic) — teraz W UKŁADZIE GRUPY
-        // ----------------------------------------------------------
+        // 1. Bbox rysunku (bez prowadnic)
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         let elementCount = 0;
 
         group.querySelectorAll("line, path, circle, rect, ellipse, polygon, polyline").forEach(el => {
             if (el.id && el.id.startsWith("guide-line")) return;
-
             let bbox;
             try { bbox = el.getBBox(); } catch (e) { return; }
             if (!bbox || (bbox.width === 0 && bbox.height === 0)) return;
@@ -1705,118 +2056,67 @@
             if (bbox.y < minY) minY = bbox.y;
             if (bbox.x + bbox.width > maxX) maxX = bbox.x + bbox.width;
             if (bbox.y + bbox.height > maxY) maxY = bbox.y + bbox.height;
-
             elementCount++;
         });
 
         if (!isFinite(minX) || !isFinite(minY) || !isFinite(maxX) || !isFinite(maxY) ||
             maxX <= minX || maxY <= minY) {
-            console.error(`❌ fixGuidesToDrawing: nieprawidłowy bbox rysunku`);
+            console.error("❌ fixGuidesToDrawing: nieprawidłowy bbox rysunku");
             return false;
         }
 
-        console.log(`📐 bbox rysunku (w układzie grupy): X[${minX.toFixed(2)}, ${maxX.toFixed(2)}], Y[${minY.toFixed(2)}, ${maxY.toFixed(2)}] (${elementCount} el.)`);
+        console.log(`📐 bbox rysunku: X[${minX.toFixed(2)}, ${maxX.toFixed(2)}], Y[${minY.toFixed(2)}, ${maxY.toFixed(2)}] (${elementCount} el.)`);
 
-        // ----------------------------------------------------------
-        // 2. Prowadnice PIONOWE — X w zakresie, Y = pełna wysokość
-        // ----------------------------------------------------------
+        // 2. Prowadnice PIONOWE – clamp do [minX, maxX]
         let fixedVertical = 0;
         group.querySelectorAll("line[id^='guide-line-vertical']").forEach(line => {
             const id = line.id;
             let x = parseFloat(line.getAttribute("x1"));
             if (!isFinite(x)) return;
-
             const clampedX = Math.max(minX, Math.min(maxX, x));
-
             line.setAttribute("x1", clampedX);
             line.setAttribute("x2", clampedX);
             line.setAttribute("y1", minY);
             line.setAttribute("y2", maxY);
-
             verticalGuides[id] = clampedX;
             fixedVertical++;
-            console.log(`  ↕️ ${id}: X ${x.toFixed(2)} → ${clampedX.toFixed(2)}, Y ${minY.toFixed(2)}..${maxY.toFixed(2)}`);
         });
 
-        // ----------------------------------------------------------
-        // 3. Prowadnice POZIOME — Y w zakresie, X = pełna szerokość
-        // ----------------------------------------------------------
+        // 3. Prowadnice POZIOME – clamp do [minY, maxY]
         let fixedHorizontal = 0;
         group.querySelectorAll("line[id^='guide-line-horizontal']").forEach(line => {
             const id = line.id;
             let y = parseFloat(line.getAttribute("y1"));
             if (!isFinite(y)) return;
-
             const clampedY = Math.max(minY, Math.min(maxY, y));
-
             line.setAttribute("x1", minX);
             line.setAttribute("x2", maxX);
             line.setAttribute("y1", clampedY);
             line.setAttribute("y2", clampedY);
-
             horizontalGuides[id] = clampedY;
             fixedHorizontal++;
-            console.log(`  ↔️ ${id}: Y ${y.toFixed(2)} → ${clampedY.toFixed(2)}, X ${minX.toFixed(2)}..${maxX.toFixed(2)}`);
         });
 
-        // ----------------------------------------------------------
-        // 4. ViewBox — obejmuje CAŁĄ grupę (rysunek + prowadnice + transform)
-        // ----------------------------------------------------------
-        let groupBBox;
-        try {
-            groupBBox = group.getBBox();
-        } catch (e) {
-            console.error("❌ fixGuidesToDrawing: group.getBBox() rzuciło wyjątek:", e);
-            return false;
-        }
-
-        // Jeśli grupa ma transform (np. rotate), to bbox grupy jest w układzie
-        // lokalnym grupy, ale viewBox SVG jest w układzie globalnym.
-        // Dlatego trzeba przekształcić 4 narożniki bboxa przez CTM grupy.
-        const M = group.getCTM();
-        const corners = [
-            { x: groupBBox.x,                    y: groupBBox.y },
-            { x: groupBBox.x + groupBBox.width,  y: groupBBox.y },
-            { x: groupBBox.x,                    y: groupBBox.y + groupBBox.height },
-            { x: groupBBox.x + groupBBox.width,  y: groupBBox.y + groupBBox.height }
-        ];
-
-        let vbMinX = Infinity, vbMinY = Infinity, vbMaxX = -Infinity, vbMaxY = -Infinity;
-        corners.forEach(p => {
-            const tx = M.a * p.x + M.c * p.y + M.e;
-            const ty = M.b * p.x + M.d * p.y + M.f;
-            if (tx < vbMinX) vbMinX = tx;
-            if (ty < vbMinY) vbMinY = ty;
-            if (tx > vbMaxX) vbMaxX = tx;
-            if (ty > vbMaxY) vbMaxY = ty;
-        });
-
+        // 4. ✅ ViewBox – zawsze od (0, 0), rysunek w dodatniej ćwiartce
         const margin = 10;
-        const vbX = vbMinX - margin;
-        const vbY = vbMinY - margin;
-        const vbW = (vbMaxX - vbMinX) + 2 * margin;
-        const vbH = (vbMaxY - vbMinY) + 2 * margin;
+        const vbX = 0;
+        const vbY = 0;
+        const vbW = maxX + margin;
+        const vbH = maxY + margin;
 
         svg.setAttribute("viewBox", `${vbX} ${vbY} ${vbW} ${vbH}`);
         svg.setAttribute("width",  vbW);
         svg.setAttribute("height", vbH);
 
-        console.log(`🔲 Nowy viewBox: ${vbX.toFixed(2)} ${vbY.toFixed(2)} ${vbW.toFixed(2)} ${vbH.toFixed(2)}`);
+        console.log(`🔲 Nowy viewBox: ${vbX} ${vbY} ${vbW.toFixed(2)} ${vbH.toFixed(2)}`);
 
-        // ----------------------------------------------------------
-        // 5. Panel wartości
-        // ----------------------------------------------------------
-        try {
-            if (typeof updateGuideValues === "function") updateGuideValues();
-        } catch (e) {
-            console.warn("⚠️ updateGuideValues rzuciło wyjątek:", e);
-        }
+        try { if (typeof updateGuideValues === "function") updateGuideValues(); } catch (e) {}
 
         console.log(`✅ fixGuidesToDrawing: ${fixedVertical} pionowych, ${fixedHorizontal} poziomych`);
         return true;
     };
 
-        window.applyKonfSystemValuesToGuides = function(values) {
+    window.applyKonfSystemValuesToGuides = function(values) {
         console.log("🎯 Aplikuję wartości z formularza do prowadnic SVG...");
 
         if (!values) {
@@ -1914,7 +2214,7 @@
             console.log("📋 Kopiuję rysunek (bez prowadnic) do schowka...");
 
             // 1. Pobierz aktualny SVG (z prowadnicami)
-            const svgWithGuides = getUpdatedSvg();
+            const svgWithGuides = await getUpdatedSvg();
             if (!svgWithGuides) {
                 return { ok: false, msg: "Brak rysunku do skopiowania" };
             }
@@ -2034,6 +2334,457 @@
         }
     };
 
+        // ============================================================
+    // WYPALANIE WSZYSTKICH TRANSFORMACJI DO WSPÓŁRZĘDNYCH
+    // Obsługuje: rotate, translate, scale (w tym scale(1,-1))
+    // ============================================================
+        window.bakeAllTransformsToSvg = function () {
+        const svg = document.querySelector(".scaled-svg svg");
+        if (!svg) { console.error("❌ Brak SVG"); return false; }
+
+        const result = bakeAllSvgTransforms(svg);
+        if (result.errors > 0) {
+            console.warn(`⚠️ Wypalanie zakończone z ${result.errors} błędami`);
+        }
+
+        try { if (typeof fixGuidesToDrawing === "function") fixGuidesToDrawing(); } catch (e) {}
+        try { if (typeof updateGuideValues === "function") updateGuideValues(); } catch (e) {}
+
+        window._baseViewBox = null;
+
+        console.log(`✅ bakeAllTransformsToSvg: wypalono ${result.baked} el.`);
+        return true;
+    };
+    // ------------------------------------------------------------
+    // Wypala jeden element przez macierz (a,b,c,d,e,f)
+    // ------------------------------------------------------------
+        function bakeElementWithMatrix(element, a, b, c, d, e, f) {
+        const tag = element.tagName.toLowerCase();
+        const tx = (x, y) => a * x + c * y + e;
+        const ty = (x, y) => b * x + d * y + f;
+        const fmt = (v) => Number.isFinite(v) ? Number(v.toFixed(6)).toString() : "0";
+
+        switch (tag) {
+            case "line": {
+                const x1 = parseFloat(element.getAttribute("x1")) || 0;
+                const y1 = parseFloat(element.getAttribute("y1")) || 0;
+                const x2 = parseFloat(element.getAttribute("x2")) || 0;
+                const y2 = parseFloat(element.getAttribute("y2")) || 0;
+                element.setAttribute("x1", fmt(tx(x1, y1)));
+                element.setAttribute("y1", fmt(ty(x1, y1)));
+                element.setAttribute("x2", fmt(tx(x2, y2)));
+                element.setAttribute("y2", fmt(ty(x2, y2)));
+                break;
+            }
+            case "circle": {
+                const cx = parseFloat(element.getAttribute("cx")) || 0;
+                const cy = parseFloat(element.getAttribute("cy")) || 0;
+                const r  = parseFloat(element.getAttribute("r"))  || 0;
+                const scale = Math.sqrt(Math.abs(a * d - b * c));
+                element.setAttribute("cx", fmt(tx(cx, cy)));
+                element.setAttribute("cy", fmt(ty(cx, cy)));
+                element.setAttribute("r",  fmt(r * scale));
+                break;
+            }
+            case "ellipse": {
+                const cx = parseFloat(element.getAttribute("cx")) || 0;
+                const cy = parseFloat(element.getAttribute("cy")) || 0;
+                const rx = parseFloat(element.getAttribute("rx")) || 0;
+                const ry = parseFloat(element.getAttribute("ry")) || 0;
+                const scale = Math.sqrt(Math.abs(a * d - b * c));
+                element.setAttribute("cx", fmt(tx(cx, cy)));
+                element.setAttribute("cy", fmt(ty(cx, cy)));
+                element.setAttribute("rx", fmt(rx * scale));
+                element.setAttribute("ry", fmt(ry * scale));
+                break;
+            }
+            case "rect": {
+                const x = parseFloat(element.getAttribute("x")) || 0;
+                const y = parseFloat(element.getAttribute("y")) || 0;
+                const w = parseFloat(element.getAttribute("width"))  || 0;
+                const h = parseFloat(element.getAttribute("height")) || 0;
+                const p1 = { x: tx(x, y),         y: ty(x, y) };
+                const p2 = { x: tx(x + w, y),     y: ty(x + w, y) };
+                const p3 = { x: tx(x, y + h),     y: ty(x, y + h) };
+                const p4 = { x: tx(x + w, y + h), y: ty(x + w, y + h) };
+                const minX = Math.min(p1.x, p2.x, p3.x, p4.x);
+                const minY = Math.min(p1.y, p2.y, p3.y, p4.y);
+                const maxX = Math.max(p1.x, p2.x, p3.x, p4.x);
+                const maxY = Math.max(p1.y, p2.y, p3.y, p4.y);
+                element.setAttribute("x", fmt(minX));
+                element.setAttribute("y", fmt(minY));
+                element.setAttribute("width",  fmt(maxX - minX));
+                element.setAttribute("height", fmt(maxY - minY));
+                break;
+            }
+            case "polygon":
+            case "polyline": {
+                const points = element.getAttribute("points");
+                if (!points) break;
+                const tokens = points.trim().split(/[\s,]+/);
+                const out = [];
+                for (let i = 0; i < tokens.length; i += 2) {
+                    const x = parseFloat(tokens[i]);
+                    const y = parseFloat(tokens[i + 1]);
+                    if (!isFinite(x) || !isFinite(y)) continue;
+                    out.push(fmt(tx(x, y)), fmt(ty(x, y)));
+                }
+                element.setAttribute("points", out.join(" "));
+                break;
+            }
+            case "path": {
+                // ✅ NAPRAWA: zmienna `pathData`, nie `d`
+                const pathData = element.getAttribute("d");
+                if (!pathData) break;
+                const newD = transformSvgPathByMatrix(pathData, a, b, c, d, e, f);
+                element.setAttribute("d", newD);
+                break;
+            }
+            case "text": {
+                const x = parseFloat(element.getAttribute("x")) || 0;
+                const y = parseFloat(element.getAttribute("y")) || 0;
+                element.setAttribute("x", fmt(tx(x, y)));
+                element.setAttribute("y", fmt(ty(x, y)));
+                break;
+            }
+            case "image":
+            case "use": {
+                const x = parseFloat(element.getAttribute("x")) || 0;
+                const y = parseFloat(element.getAttribute("y")) || 0;
+                element.setAttribute("x", fmt(tx(x, y)));
+                element.setAttribute("y", fmt(ty(x, y)));
+                break;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------
+    // Transformacja PATH przez macierz 2D (obsługuje wszystkie komendy)
+    // ------------------------------------------------------------
+    function transformSvgPathByMatrix(d, a, b, c, dd, e, f) {
+        const tokens = d.match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g);
+        if (!tokens) return d;
+
+        const cmdParams = {
+            M: 2, L: 2, H: 1, V: 1,
+            C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0
+        };
+
+        const fmt = (v) => Number(v.toFixed(6)).toString();
+
+        // Transformacja punktu przez macierz
+        const tx = (x, y) => a * x + c * y + e;
+        const ty = (x, y) => b * x + dd * y + f;
+
+        // Skala i obrót z macierzy (dla A)
+        const scaleX = Math.sqrt(a * a + b * b);
+        const scaleY = Math.sqrt(c * c + dd * dd);
+        const det = a * dd - b * c;
+        const isReflection = det < 0;
+
+        // Kąt obrotu macierzy (dla A)
+        const rotationRad = Math.atan2(b, a);
+        const rotationDeg = rotationRad * 180 / Math.PI;
+
+        const result = [];
+        let i = 0;
+        let command = null;
+
+        // Bieżąca pozycja w oryginalnych współrzędnych
+        let curX = 0, curY = 0;
+        let startX = 0, startY = 0;
+
+        while (i < tokens.length) {
+            if (/[a-zA-Z]/.test(tokens[i])) {
+                command = tokens[i];
+                i++;
+                if (command.toUpperCase() === "Z") {
+                    result.push("Z");
+                    curX = startX; curY = startY;
+                    continue;
+                }
+            }
+            if (!command) break;
+
+            const upper = command.toUpperCase();
+            const relative = command === command.toLowerCase();
+            const count = cmdParams[upper];
+            if (count === undefined) break;
+            if (i + count > tokens.length) break;
+
+            const v = [];
+            for (let j = 0; j < count; j++) v.push(parseFloat(tokens[i + j]));
+            i += count;
+
+            // Konwersja relative -> absolute dla ułatwienia
+            const absV = [...v];
+            if (relative) {
+                switch (upper) {
+                    case "M": case "L": case "T":
+                        absV[0] += curX; absV[1] += curY; break;
+                    case "H": absV[0] += curX; break;
+                    case "V": absV[0] += curY; break;
+                    case "C":
+                        absV[0] += curX; absV[1] += curY;
+                        absV[2] += curX; absV[3] += curY;
+                        absV[4] += curX; absV[5] += curY;
+                        break;
+                    case "S": case "Q":
+                        absV[0] += curX; absV[1] += curY;
+                        absV[2] += curX; absV[3] += curY;
+                        break;
+                    case "A":
+                        absV[5] += curX; absV[6] += curY;
+                        break;
+                }
+            }
+
+            // Emitujemy absolutne komendy (bezpieczniej)
+            switch (upper) {
+                case "M": {
+                    const nx = tx(absV[0], absV[1]);
+                    const ny = ty(absV[0], absV[1]);
+                    result.push("M", fmt(nx), fmt(ny));
+                    curX = absV[0]; curY = absV[1];
+                    startX = curX; startY = curY;
+                    break;
+                }
+                case "L": {
+                    const nx = tx(absV[0], absV[1]);
+                    const ny = ty(absV[0], absV[1]);
+                    result.push("L", fmt(nx), fmt(ny));
+                    curX = absV[0]; curY = absV[1];
+                    break;
+                }
+                case "H": {
+                    // H -> L
+                    const nx = tx(absV[0], curY);
+                    const ny = ty(absV[0], curY);
+                    result.push("L", fmt(nx), fmt(ny));
+                    curX = absV[0];
+                    break;
+                }
+                case "V": {
+                    // V -> L
+                    const nx = tx(curX, absV[0]);
+                    const ny = ty(curX, absV[0]);
+                    result.push("L", fmt(nx), fmt(ny));
+                    curY = absV[0];
+                    break;
+                }
+                case "C": {
+                    const p1 = { x: tx(absV[0], absV[1]), y: ty(absV[0], absV[1]) };
+                    const p2 = { x: tx(absV[2], absV[3]), y: ty(absV[2], absV[3]) };
+                    const p3 = { x: tx(absV[4], absV[5]), y: ty(absV[4], absV[5]) };
+                    result.push("C", fmt(p1.x), fmt(p1.y), fmt(p2.x), fmt(p2.y), fmt(p3.x), fmt(p3.y));
+                    curX = absV[4]; curY = absV[5];
+                    break;
+                }
+                case "S": {
+                    const p2 = { x: tx(absV[0], absV[1]), y: ty(absV[0], absV[1]) };
+                    const p3 = { x: tx(absV[2], absV[3]), y: ty(absV[2], absV[3]) };
+                    result.push("S", fmt(p2.x), fmt(p2.y), fmt(p3.x), fmt(p3.y));
+                    curX = absV[2]; curY = absV[3];
+                    break;
+                }
+                case "Q": {
+                    const p1 = { x: tx(absV[0], absV[1]), y: ty(absV[0], absV[1]) };
+                    const p2 = { x: tx(absV[2], absV[3]), y: ty(absV[2], absV[3]) };
+                    result.push("Q", fmt(p1.x), fmt(p1.y), fmt(p2.x), fmt(p2.y));
+                    curX = absV[2]; curY = absV[3];
+                    break;
+                }
+                case "T": {
+                    const p = { x: tx(absV[0], absV[1]), y: ty(absV[0], absV[1]) };
+                    result.push("T", fmt(p.x), fmt(p.y));
+                    curX = absV[0]; curY = absV[1];
+                    break;
+                }
+                case "A": {
+                    // A: rx, ry, rot, largeArc, sweep, x, y
+                    const rx = absV[0] * scaleX;
+                    const ry = absV[1] * scaleY;
+                    const rot = absV[2] + rotationDeg;
+                    const largeArc = absV[3];
+                    const sweep = isReflection ? (absV[4] ? 0 : 1) : absV[4];
+                    const nx = tx(absV[5], absV[6]);
+                    const ny = ty(absV[5], absV[6]);
+                    result.push("A", fmt(rx), fmt(ry), fmt(rot), fmt(largeArc), fmt(sweep), fmt(nx), fmt(ny));
+                    curX = absV[5]; curY = absV[6];
+                    break;
+                }
+            }
+        }
+
+        return result.join(" ");
+    }
+
+        // ============================================================
+    // PRZESUWA GEOMETRIĘ + PROWADNICE TAK, ABY minX=0, minY=0
+    // (wszystko w dodatniej ćwiartce)
+    // Wywołanie: normalizeSvgToPositiveQuadrant()  – na oryginale (live DOM)
+    //            normalizeSvgToPositiveQuadrant(svgElement) – na dowolnym <svg>
+    // ============================================================
+    window.normalizeSvgToPositiveQuadrant = function (svgArg) {
+        const svg = svgArg || document.querySelector(".scaled-svg svg");
+        if (!svg) { console.error("❌ normalizeSvgToPositiveQuadrant: brak SVG"); return false; }
+
+        const group = svg.querySelector("#rotate-group") || svg;
+        if (!group) { console.error("❌ normalizeSvgToPositiveQuadrant: brak grupy"); return false; }
+
+        // 1. Policz bbox rysunku (bez prowadnic)
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        let count = 0;
+
+        group.querySelectorAll("line, path, circle, rect, ellipse, polygon, polyline").forEach(el => {
+            if (el.id && el.id.startsWith("guide-line")) return;
+            let bbox;
+            try { bbox = el.getBBox(); } catch (e) { return; }
+            if (!bbox || (bbox.width === 0 && bbox.height === 0)) return;
+
+            if (bbox.x < minX) minX = bbox.x;
+            if (bbox.y < minY) minY = bbox.y;
+            if (bbox.x + bbox.width > maxX) maxX = bbox.x + bbox.width;
+            if (bbox.y + bbox.height > maxY) maxY = bbox.y + bbox.height;
+            count++;
+        });
+
+        if (count === 0 || !isFinite(minX) || !isFinite(minY)) {
+            console.warn("⚠️ normalizeSvgToPositiveQuadrant: brak geometrii – pomijam");
+            return false;
+        }
+
+        // 2. Jeśli już jest w dodatniej ćwiartce – nic nie rób
+        if (minX >= 0 && minY >= 0) {
+            console.log(`ℹ️ normalizeSvgToPositiveQuadrant: już w dodatniej ćwiartce (minX=${minX.toFixed(2)}, minY=${minY.toFixed(2)})`);
+            return false;
+        }
+
+        // 3. Przesunięcie: tx = -minX, ty = -minY
+        const tx = -minX;
+        const ty = -minY;
+
+        console.log(`🔧 normalizeSvgToPositiveQuadrant: przesuwam o (${tx.toFixed(2)}, ${ty.toFixed(2)})`);
+
+        // 4. Przesuń WSZYSTKIE elementy geometryczne (bez prowadnic – je też przesuniemy, ale osobno)
+        const allElements = group.querySelectorAll(
+            "line, path, circle, rect, ellipse, polygon, polyline, text, image, use"
+        );
+
+        let moved = 0;
+        allElements.forEach(el => {
+            try {
+                bakeElementWithMatrix(el, 1, 0, 0, 1, tx, ty);
+                moved++;
+            } catch (err) {
+                console.error(`❌ Błąd przesuwania ${el.tagName}#${el.id}:`, err);
+            }
+        });
+
+        // 5. Zaktualizuj prowadnice w pamięci (verticalGuides / horizontalGuides)
+        //    (bo prowadnice też zostały przesunięte przez bakeElementWithMatrix)
+        if (typeof verticalGuides === "object" && verticalGuides) {
+            Object.keys(verticalGuides).forEach(id => {
+                if (Number.isFinite(verticalGuides[id])) {
+                    verticalGuides[id] += tx;
+                }
+            });
+        }
+        if (typeof horizontalGuides === "object" && horizontalGuides) {
+            Object.keys(horizontalGuides).forEach(id => {
+                if (Number.isFinite(horizontalGuides[id])) {
+                    horizontalGuides[id] += ty;
+                }
+            });
+        }
+
+        console.log(`✅ normalizeSvgToPositiveQuadrant: przesunięto ${moved} el.`);
+
+        // 6. Zaktualizuj panel
+        try { if (typeof updateGuideValues === "function") updateGuideValues(); } catch (e) {}
+
+        // 7. Zresetuj bazowy viewBox (geometria się zmieniła)
+        window._baseViewBox = null;
+
+        return true;
+    };
+
+        // ============================================================
+    // PRZYGOTOWANIE SVG DO ZAPISU:
+    // 1. Sprawdza, czy są transformacje
+    // 2. Jeśli są – wypala je (na oryginale)
+    // 3. Zwraca informację, co zostało zrobione
+    // ============================================================
+    window.bakeAndPrepareForSave = function () {
+        console.log("🔍 bakeAndPrepareForSave: sprawdzam transformacje...");
+
+        const svg = document.querySelector(".scaled-svg svg");
+        if (!svg) {
+            console.error("❌ bakeAndPrepareForSave: brak SVG");
+            return { ok: false, hadTransforms: false, baked: 0, errors: 0, msg: "Brak SVG" };
+        }
+
+        // 1. Policz transformacje w SVG (włącznie z <svg> i grupami)
+        const allWithTransform = svg.querySelectorAll("[transform]");
+        const hadTransforms = allWithTransform.length > 0;
+
+        console.log(`📊 Znaleziono ${allWithTransform.length} elementów z transform`);
+
+        if (!hadTransforms) {
+            console.log("ℹ️ Brak transformacji – nic do wypalania");
+            return { ok: true, hadTransforms: false, baked: 0, errors: 0, msg: "Brak transformacji" };
+        }
+
+        // 2. Sprawdź, czy SVG jest widoczne (getBBox() działa tylko dla widocznych)
+        let isVisible = false;
+        try {
+            const rect = svg.getBoundingClientRect();
+            isVisible = rect.width > 0 && rect.height > 0;
+        } catch (e) { isVisible = false; }
+
+        console.log(`👁️ SVG widoczne: ${isVisible}`);
+
+        // 3. Wypal transformacje (na oryginale – bo i tak zapisujemy)
+        let bakeResult = { baked: 0, errors: 0 };
+        try {
+            if (typeof bakeAllSvgTransforms === "function") {
+                bakeResult = bakeAllSvgTransforms(svg);
+            } else {
+                console.warn("⚠️ bakeAllSvgTransforms nie istnieje – pomijam");
+            }
+        } catch (e) {
+            console.error("❌ bakeAllSvgTransforms error:", e);
+            return { ok: false, hadTransforms: true, baked: 0, errors: 1, msg: "Błąd wypalania: " + e.message };
+        }
+
+        // 4. Jeśli SVG jest widoczne – przesuń do dodatniej ćwiartki
+        let normalized = false;
+        if (isVisible && typeof normalizeSvgToPositiveQuadrant === "function") {
+            try {
+                normalized = normalizeSvgToPositiveQuadrant(svg);
+            } catch (e) {
+                console.warn("normalizeSvgToPositiveQuadrant error:", e);
+            }
+        }
+
+        // 5. Zaktualizuj prowadnice i panel
+        try { if (typeof fixGuidesToDrawing === "function") fixGuidesToDrawing(); } catch (e) {}
+        try { if (typeof updateGuideValues === "function") updateGuideValues(); } catch (e) {}
+
+        // 6. Zresetuj bazowy viewBox
+        window._baseViewBox = null;
+
+        console.log(`✅ bakeAndPrepareForSave: wypalono ${bakeResult.baked}, błędów ${bakeResult.errors}, znormalizowano: ${normalized}`);
+
+        return {
+            ok: bakeResult.errors === 0,
+            hadTransforms: true,
+            baked: bakeResult.baked,
+            errors: bakeResult.errors,
+            normalized: normalized,
+            msg: `Wypalono ${bakeResult.baked} el.` + (bakeResult.errors > 0 ? `, błędów: ${bakeResult.errors}` : "")
+        };
+    };
 </script>
 
 @if (czekajNaZaladowanieDanych)
@@ -2532,9 +3283,9 @@
                                  onerror="this.style.display='none'"
                                  @onclick="() => PokazPodgladObrazka(imgSrc)"
                                  style="height: 40px; width: auto; display: block;
-                                        border: 1px solid #dee2e6; border-radius: 4px;
-                                        background: #fff; padding: 2px;
-                                        cursor: zoom-in;" />
+                                                        border: 1px solid #dee2e6; border-radius: 4px;
+                                                        background: #fff; padding: 2px;
+                                                        cursor: zoom-in;" />
                         }
                     </div>
                 }
@@ -2650,7 +3401,7 @@
 
     private Guid RowIdElemntuModelu = Guid.Empty;
 
-    private int precyzjaZapisuLinii = 1;
+    private int precyzjaZapisuLinii = 0;
 
     private bool czekajNaZaladowanieDanych = false;
 
@@ -3007,82 +3758,95 @@
         StateHasChanged();
     }
 
-    private async Task ZoomInObj()
-    {
-        await JSRuntime.InvokeVoidAsync("zoomInSvg");
-        StateHasChanged();
-    }
-
-    private async Task ZoomOutObj()
-    {
-        await JSRuntime.InvokeVoidAsync("zoomOutSvg");
-        StateHasChanged();
-    }
-
-    private async Task FitResetSvg()
-    {
-        await JSRuntime.InvokeVoidAsync("fullResetSvg");
-        StateHasChanged();
-    }
-
     private async Task FitSvg()
     {
-        await JSRuntime.InvokeVoidAsync("fitSvgToContent");
-        StateHasChanged();
+        try
+        {
+            // 🔥 Przed dopasowaniem – wypal wszystkie transformacje,
+            //    żeby fitSvgToContent widział czystą geometrię
+            await JSRuntime.InvokeVoidAsync("bakeAllTransformsToSvg");
+            await JSRuntime.InvokeVoidAsync("fitSvgToContent");
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"❌ Błąd FitSvg: {ex.Message}");
+        }
     }
 
     private async Task FlipVertical()
     {
         try
         {
-            // 1. Wykonujemy odbicie wizualne
+            // 1. Odbicie wizualne
             await JSRuntime.InvokeVoidAsync("flipVerticalSvg");
 
-            // 2. Wypalamy odbicie do rzeczywistych współrzędnych SVG
-            await JSRuntime.InvokeVoidAsync("bakeVerticalFlipSvg");
+            // 2. Wypal WSZYSTKIE transformacje (na oryginale)
+            await JSRuntime.InvokeVoidAsync("bakeAllTransformsToSvg");
 
-            // 3. Pobieramy już "wypalone" SVG
-            var updatedSvg =
-                await JSRuntime.InvokeAsync<string>("getUpdatedSvg");
+            // 3. Dopasuj do okna (teraz geometria jest czysta)
+            await JSRuntime.InvokeVoidAsync("fitSvgToContent");
 
+            // 4. Pobierz SVG (getUpdatedSvg sam wypala na klonie, ale geometria jest już czysta)
+            var updatedSvg = await JSRuntime.InvokeAsync<string>("getUpdatedSvg");
             if (!string.IsNullOrWhiteSpace(updatedSvg))
             {
                 konfSystem.SVG = updatedSvg;
                 SvgContent = updatedSvg;
             }
 
-            // 4. Dopiero teraz odświeżamy Blazora
             await InvokeAsync(StateHasChanged);
         }
         catch (Exception ex)
         {
-            Console.WriteLine(
-                $"❌ Błąd FlipVertical: {ex.Message}"
-            );
+            Console.WriteLine($"❌ Błąd FlipVertical: {ex.Message}");
         }
+    }
+    
+
+    private async Task ZoomInObj()
+    {
+        await JSRuntime.InvokeVoidAsync("zoomInSvg");
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ZoomOutObj()
+    {
+        await JSRuntime.InvokeVoidAsync("zoomOutSvg");
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task FitResetSvg()
+    {
+        // Reset zoomu + dopasowanie do okna
+        await JSRuntime.InvokeVoidAsync("resetZoomSvg");
+        await JSRuntime.InvokeVoidAsync("fitSvgToContent");
+        await InvokeAsync(StateHasChanged);
     }
 
     private async Task FixGuides()
     {
         try
         {
-            bool ok = await JSRuntime.InvokeAsync<bool>("fixGuidesToDrawing");
 
-            if (ok)
-            {
-                // 🔥 Pobierz naprawiony SVG i zapisz do stanu, DOPIERO POTEM zmień SvgKey
+            await JSRuntime.InvokeAsync<bool>("bakeAllTransformsToSvg");
+            // bool ok = await JSRuntime.InvokeAsync<bool>("fixGuidesToDrawing");
 
-                SvgContent = await JSRuntime.InvokeAsync<string>("getUpdatedSvg");
+            // if (ok)
+            // {
+            //     // 🔥 Pobierz naprawiony SVG i zapisz do stanu, DOPIERO POTEM zmień SvgKey
 
-                SvgKey = Guid.NewGuid().ToString();
+            //     SvgContent = await JSRuntime.InvokeAsync<string>("getUpdatedSvg");
 
-                StateHasChanged();
-                await _message.Success("✅ Prowadnice naprawione!");
-            }
-            else
-            {
-                await _message.Warning("⚠️ Nie udało się naprawić prowadnic (brak rysunku?).");
-            }
+            //     SvgKey = Guid.NewGuid().ToString();
+
+            //     StateHasChanged();
+            //     await _message.Success("✅ Prowadnice naprawione!");
+            // }
+            // else
+            // {
+            //     await _message.Warning("⚠️ Nie udało się naprawić prowadnic (brak rysunku?).");
+            // }
         }
         catch (JSException ex)
         {
@@ -3165,6 +3929,26 @@
 
         try
         {
+            // 🔥 NAJPIERW sprawdź i wypal transformacje (jeśli są)
+            var bakeResult = await JSRuntime.InvokeAsync<BakeResult>("bakeAndPrepareForSave");
+
+            if (bakeResult == null)
+            {
+                Console.WriteLine("⚠️ bakeAndPrepareForSave zwróciło null – kontynuuję");
+            }
+            else if (!bakeResult.Ok)
+            {
+                Console.WriteLine($"⚠️ bakeAndPrepareForSave: {bakeResult.Msg}");
+                // Nie przerywamy – getUpdatedSvg i tak spróbuje wypalić na klonie
+            }
+            else if (bakeResult.HadTransforms)
+            {
+                Console.WriteLine($"✅ Wypalono transformacje: {bakeResult.Baked} el.");
+            }
+            else
+            {
+                Console.WriteLine("ℹ️ Brak transformacji – nic do wypalania");
+            }
             // 🔥 Pobierz aktualne SVG z przeglądarki
             konfSystem.SVG = await JSRuntime.InvokeAsync<string>("getUpdatedSvg");
 
@@ -3186,6 +3970,9 @@
 
             // 🔄 Zaktualizuj linie pionowe i poziome zgodnie z wartościami w konfSystem
             UpdateGuideLines(svgDoc, width, height);
+
+            // 🔥 NOWE: Przycinij prowadnice do rzeczywistego bboxa rysunku
+            ClampGuidesToDrawing(svgDoc);
 
             // Zaktualizuj SVG w konfSystem
             // 1. Zapisz SVG z prowadnicami
@@ -3237,6 +4024,11 @@
                 await _message.Error("❌ Błąd podczas zapisywania w bazie!");
                 SvgKey = Guid.NewGuid().ToString();
             }
+
+            activeKey = "0";
+
+            await InvokeAsync(StateHasChanged);
+
         }
         catch (Exception ex)
         {
@@ -3272,6 +4064,363 @@
         }
 
         return svgDoc.OuterXml;
+    }
+
+    /// <summary>
+    /// Przycina prowadnice (guide-line-*) do rzeczywistego bboxa rysunku.
+    /// Prowadnice pionowe: y1/y2 = [minY, maxY] rysunku (bez marginesu).
+    /// Prowadnice poziome: x1/x2 = [minX, maxX] rysunku (bez marginesu).
+    /// Dzięki temu prowadnice nie wystają poza rysunek.
+    /// </summary>
+    private void ClampGuidesToDrawing(XmlDocument svgDoc)
+    {
+        var svgElement = svgDoc.DocumentElement;
+        if (svgElement == null) return;
+
+        // 1. Znajdź grupę geometrii (rotate-group) – albo cały SVG, jeśli brak
+        XmlElement? group = null;
+        foreach (XmlNode node in svgElement.SelectNodes("//*[@id='rotate-group']")!)
+        {
+            if (node is XmlElement el) { group = el; break; }
+        }
+        if (group == null) group = svgElement;
+
+        // 2. Policz bbox rysunku (bez prowadnic) – na podstawie atrybutów geometrii
+        double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
+        int count = 0;
+
+        foreach (XmlNode node in group.SelectNodes(".//*")!)
+        {
+            if (node is not XmlElement el) continue;
+
+            // Pomiń prowadnice
+            var id = el.GetAttribute("id");
+            if (!string.IsNullOrEmpty(id) && id.StartsWith("guide-line")) continue;
+
+            var tag = el.Name.ToLowerInvariant();
+            if (tag != "line" && tag != "path" && tag != "circle" &&
+                tag != "rect" && tag != "ellipse" && tag != "polygon" && tag != "polyline")
+                continue;
+
+            // Policz bbox elementu (uproszczone – na podstawie atrybutów)
+            if (TryGetElementBBox(el, out double ex1, out double ey1, out double ex2, out double ey2))
+            {
+                if (ex1 < minX) minX = ex1;
+                if (ey1 < minY) minY = ey1;
+                if (ex2 > maxX) maxX = ex2;
+                if (ey2 > maxY) maxY = ey2;
+                count++;
+            }
+        }
+
+        if (count == 0 || !IsFinite(minX) || !IsFinite(minY) || !IsFinite(maxX) || !IsFinite(maxY) ||
+            maxX <= minX || maxY <= minY)
+        {
+            Console.WriteLine("⚠️ ClampGuidesToDrawing: nie udało się obliczyć bboxa rysunku – pomijam");
+            return;
+        }
+
+        Console.WriteLine($"📐 ClampGuidesToDrawing: bbox rysunku X[{minX:F2}, {maxX:F2}], Y[{minY:F2}, {maxY:F2}] ({count} el.)");
+
+        // 3. Przycinij prowadnice PIONOWE: y1/y2 = [minY, maxY], x bez zmian
+        int clampedVertical = 0;
+        foreach (XmlNode node in svgElement.SelectNodes("//*[starts-with(@id,'guide-line-vertical')]")!)
+        {
+            if (node is not XmlElement line) continue;
+
+            line.SetAttribute("y1", FormatSvgNumber(minY));
+            line.SetAttribute("y2", FormatSvgNumber(maxY));
+            clampedVertical++;
+        }
+
+        // 4. Przycinij prowadnice POZIOME: x1/x2 = [minX, maxX], y bez zmian
+        int clampedHorizontal = 0;
+        foreach (XmlNode node in svgElement.SelectNodes("//*[starts-with(@id,'guide-line-horizontal')]")!)
+        {
+            if (node is not XmlElement line) continue;
+
+            line.SetAttribute("x1", FormatSvgNumber(minX));
+            line.SetAttribute("x2", FormatSvgNumber(maxX));
+            clampedHorizontal++;
+        }
+
+        Console.WriteLine($"✅ ClampGuidesToDrawing: przycięto {clampedVertical} pionowych, {clampedHorizontal} poziomych");
+    }
+
+    /// <summary>
+    /// Pomocnicza: próbuje obliczyć bbox elementu SVG na podstawie atrybutów.
+    /// Obsługuje line, circle, ellipse, rect, polygon, polyline, path (uproszczone).
+    /// </summary>
+    private bool TryGetElementBBox(XmlElement el, out double x1, out double y1, out double x2, out double y2)
+    {
+        x1 = y1 = x2 = y2 = 0;
+        var tag = el.Name.ToLowerInvariant();
+
+        double P(string attr) => ParseSvgDouble(el.GetAttribute(attr));
+
+        switch (tag)
+        {
+            case "line":
+                {
+                    double lx1 = P("x1"), ly1 = P("y1"), lx2 = P("x2"), ly2 = P("y2");
+                    x1 = Math.Min(lx1, lx2); x2 = Math.Max(lx1, lx2);
+                    y1 = Math.Min(ly1, ly2); y2 = Math.Max(ly1, ly2);
+                    return true;
+                }
+            case "circle":
+                {
+                    double cx = P("cx"), cy = P("cy"), r = P("r");
+                    x1 = cx - r; x2 = cx + r;
+                    y1 = cy - r; y2 = cy + r;
+                    return true;
+                }
+            case "ellipse":
+                {
+                    double cx = P("cx"), cy = P("cy"), rx = P("rx"), ry = P("ry");
+                    x1 = cx - rx; x2 = cx + rx;
+                    y1 = cy - ry; y2 = cy + ry;
+                    return true;
+                }
+            case "rect":
+                {
+                    double rx = P("x"), ry = P("y"), w = P("width"), h = P("height");
+                    x1 = rx; x2 = rx + w;
+                    y1 = ry; y2 = ry + h;
+                    return true;
+                }
+            case "polygon":
+            case "polyline":
+                {
+                    var pts = el.GetAttribute("points");
+                    if (string.IsNullOrWhiteSpace(pts)) return false;
+                    var tokens = pts.Split(new[] { ' ', ',', '\t', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (tokens.Length < 2) return false;
+
+                    double minx = double.PositiveInfinity, miny = double.PositiveInfinity;
+                    double maxx = double.NegativeInfinity, maxy = double.NegativeInfinity;
+                    for (int i = 0; i + 1 < tokens.Length; i += 2)
+                    {
+                        if (!double.TryParse(tokens[i], System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.InvariantCulture, out double px)) continue;
+                        if (!double.TryParse(tokens[i + 1], System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.InvariantCulture, out double py)) continue;
+                        if (px < minx) minx = px;
+                        if (py < miny) miny = py;
+                        if (px > maxx) maxx = px;
+                        if (py > maxy) maxy = py;
+                    }
+                    if (!IsFinite(minx) || !IsFinite(miny) || !IsFinite(maxx) || !IsFinite(maxy)) return false;
+                    x1 = minx; x2 = maxx; y1 = miny; y2 = maxy;
+                    return true;
+                }
+            case "path":
+                {
+                    // Uproszczone: parsujemy wszystkie liczby z `d` i bierzemy min/max
+                    // (dla łuków A – przybliżenie przez punkty końcowe; dla C/Q – przez punkty kontrolne)
+                    var d = el.GetAttribute("d");
+                    if (string.IsNullOrWhiteSpace(d)) return false;
+                    return TryGetPathBBox(d, out x1, out y1, out x2, out y2);
+                }
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Uproszczone bbox dla path – parsuje wszystkie współrzędne z `d`.
+    /// Dla łuków A bierze tylko punkt końcowy (bez promienia) – ale to wystarczy
+    /// do przycięcia prowadnic (błąd rzędu promienia łuku, zwykle 1-4 jednostki).
+    /// </summary>
+    /// <summary>
+    /// Uproszczone bbox dla path – parsuje wszystkie współrzędne z `d`.
+    /// Dla łuków A bierze tylko punkt końcowy (bez promienia) – ale to wystarczy
+    /// do przycięcia prowadnic (błąd rzędu promienia łuku, zwykle 1-4 jednostki).
+    /// </summary>
+    private bool TryGetPathBBox(string d, out double x1, out double y1, out double x2, out double y2)
+    {
+        // 🔥 Zmienne LOKALNE – nie używamy out parametrów w funkcji lokalnej
+        double minX = double.PositiveInfinity;
+        double minY = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity;
+        double maxY = double.NegativeInfinity;
+        bool any = false;
+
+        // Domyślne wartości out (na wypadek early return)
+        x1 = y1 = x2 = y2 = 0;
+
+        var tokens = System.Text.RegularExpressions.Regex.Matches(d,
+            @"[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?");
+        if (tokens.Count == 0) return false;
+
+        int i = 0;
+        char cmd = '\0';
+        double curX = 0, curY = 0;
+        double startX = 0, startY = 0;
+
+        // 🔥 Funkcja lokalna używa zmiennych LOKALNYCH (minX, minY, maxX, maxY, any)
+        //    – NIE out parametrów (x1, y1, x2, y2)
+        void AddPoint(double px, double py)
+        {
+            if (px < minX) minX = px;
+            if (py < minY) minY = py;
+            if (px > maxX) maxX = px;
+            if (py > maxY) maxY = py;
+            any = true;
+        }
+
+        while (i < tokens.Count)
+        {
+            var tok = tokens[i].Value;
+            if (char.IsLetter(tok[0]))
+            {
+                cmd = tok[0];
+                i++;
+                if (char.ToUpperInvariant(cmd) == 'Z')
+                {
+                    curX = startX; curY = startY;
+                    continue;
+                }
+            }
+            if (cmd == '\0') break;
+
+            char upper = char.ToUpperInvariant(cmd);
+            bool relative = char.IsLower(cmd);
+
+            int need = upper switch
+            {
+                'M' => 2,
+                'L' => 2,
+                'H' => 1,
+                'V' => 1,
+                'C' => 6,
+                'S' => 4,
+                'Q' => 4,
+                'T' => 2,
+                'A' => 7,
+                _ => 0
+            };
+            if (need == 0 || i + need > tokens.Count) break;
+
+            double[] v = new double[need];
+            for (int j = 0; j < need; j++)
+            {
+                if (!double.TryParse(tokens[i + j].Value, System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out v[j]))
+                {
+                    // 🔥 Early return – przepisz zmienne lokalne do out
+                    if (any)
+                    {
+                        x1 = minX; y1 = minY; x2 = maxX; y2 = maxY;
+                        return true;
+                    }
+                    return false;
+                }
+            }
+            i += need;
+
+            switch (upper)
+            {
+                case 'M':
+                    {
+                        double px = v[0] + (relative ? curX : 0);
+                        double py = v[1] + (relative ? curY : 0);
+                        AddPoint(px, py);
+                        curX = px; curY = py; startX = px; startY = py;
+                        cmd = relative ? 'l' : 'L';
+                        break;
+                    }
+                case 'L':
+                    {
+                        double px = v[0] + (relative ? curX : 0);
+                        double py = v[1] + (relative ? curY : 0);
+                        AddPoint(px, py);
+                        curX = px; curY = py;
+                        break;
+                    }
+                case 'H':
+                    {
+                        double px = v[0] + (relative ? curX : 0);
+                        AddPoint(px, curY);
+                        curX = px;
+                        break;
+                    }
+                case 'V':
+                    {
+                        double py = v[0] + (relative ? curY : 0);
+                        AddPoint(curX, py);
+                        curY = py;
+                        break;
+                    }
+                case 'C':
+                    {
+                        double cx1 = v[0] + (relative ? curX : 0);
+                        double cy1 = v[1] + (relative ? curY : 0);
+                        double cx2 = v[2] + (relative ? curX : 0);
+                        double cy2 = v[3] + (relative ? curY : 0);
+                        double px = v[4] + (relative ? curX : 0);
+                        double py = v[5] + (relative ? curY : 0);
+                        AddPoint(cx1, cy1); AddPoint(cx2, cy2); AddPoint(px, py);
+                        curX = px; curY = py;
+                        break;
+                    }
+                case 'S':
+                case 'Q':
+                    {
+                        double cx = v[0] + (relative ? curX : 0);
+                        double cy = v[1] + (relative ? curY : 0);
+                        double px = v[2] + (relative ? curX : 0);
+                        double py = v[3] + (relative ? curY : 0);
+                        AddPoint(cx, cy); AddPoint(px, py);
+                        curX = px; curY = py;
+                        break;
+                    }
+                case 'T':
+                    {
+                        double px = v[0] + (relative ? curX : 0);
+                        double py = v[1] + (relative ? curY : 0);
+                        AddPoint(px, py);
+                        curX = px; curY = py;
+                        break;
+                    }
+                case 'A':
+                    {
+                        double px = v[5] + (relative ? curX : 0);
+                        double py = v[6] + (relative ? curY : 0);
+                        AddPoint(px, py);
+                        curX = px; curY = py;
+                        break;
+                    }
+            }
+        }
+
+        // 🔥 Przepisz zmienne lokalne do out
+        if (any)
+        {
+            x1 = minX;
+            y1 = minY;
+            x2 = maxX;
+            y2 = maxY;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
+
+    private static double ParseSvgDouble(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return 0;
+        s = s.Replace(",", ".");
+        return double.TryParse(s, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out double v) ? v : 0;
+    }
+
+    private static string FormatSvgNumber(double v)
+    {
+        if (!IsFinite(v)) return "0";
+        return Math.Round(v, 6).ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
 
@@ -3634,8 +4783,8 @@
             <img src="@imgSrc"
                  alt="Podgląd"
                  style="width: 100%; max-width: 220px; height: auto;
-                                    max-height: 80vh; object-fit: contain;
-                                    display: block; margin: 0 auto;" />
+                                                    max-height: 80vh; object-fit: contain;
+                                                    display: block; margin: 0 auto;" />
         </div>;
 
         var options = new ConfirmOptions()
@@ -3673,5 +4822,15 @@
             "Listwa przyszybowa" => new() { "Images/LISTWA.png" },
             _ => new()
         };
+    }
+
+    public class BakeResult
+    {
+        public bool Ok { get; set; }
+        public bool HadTransforms { get; set; }
+        public int Baked { get; set; }
+        public int Errors { get; set; }
+        public bool Normalized { get; set; }
+        public string? Msg { get; set; }
     }
 }

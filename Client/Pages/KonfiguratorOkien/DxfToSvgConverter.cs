@@ -128,14 +128,20 @@ namespace GEORGE.Client.Pages.KonfiguratorOkien
             svg.AppendLine($"<line id='guide-line-verticalOdlSzyby' x1='{(width / 3).ToString("G", culture)}' y1='0' x2='{(width / 3).ToString("G", culture)}' y2='{height.ToString("G", culture)}' stroke='#43277c' stroke-width='1' stroke-dasharray='5,5' />");
             svg.AppendLine($"<line id='guide-line-verticalOsSymetrii' x1='{(width / 2).ToString("G", culture)}' y1='0' x2='{(width / 2).ToString("G", culture)}' y2='{height.ToString("G", culture)}' stroke='#ffa726' stroke-width='1' stroke-dasharray='5,5' />");
 
+            svg.AppendLine($"<line id='guide-line-verticalDodatkowa4' x1='{(width / 2).ToString("G", culture)}' y1='0' x2='{(width / 2).ToString("G", culture)}' y2='{height.ToString("G", culture)}' stroke='#ffa726' stroke-width='1' stroke-dasharray='5,5' />");
+            svg.AppendLine($"<line id='guide-line-verticalDodatkowa5' x1='{(width / 2).ToString("G", culture)}' y1='0' x2='{(width / 2).ToString("G", culture)}' y2='{height.ToString("G", culture)}' stroke='#ffa726' stroke-width='1' stroke-dasharray='5,5' />");
+
             // ➕ Poziome prowadnice
-            svg.AppendLine($"<line id='guide-line-horizontal' x1='0' y1='0' x2='{width.ToString("G", culture)}' y2='0' stroke='blue' stroke-width='1' stroke-dasharray='5,5' />");
-            svg.AppendLine($"<line id='guide-line-horizontalMax' x1='0' y1='{height.ToString("G", culture)}' x2='{width.ToString("G", culture)}' y2='{height.ToString("G", culture)}' stroke='yellow' stroke-width='1' stroke-dasharray='5,5' />");
+            svg.AppendLine($"<line id='guide-line-horizontalMax' x1='0' y1='0' x2='{width.ToString("G", culture)}' y2='0' stroke='blue' stroke-width='1' stroke-dasharray='5,5' />");
+            svg.AppendLine($"<line id='guide-line-horizontal' x1='0' y1='{height.ToString("G", culture)}' x2='{width.ToString("G", culture)}' y2='{height.ToString("G", culture)}' stroke='yellow' stroke-width='1' stroke-dasharray='5,5' />");
             svg.AppendLine($"<line id='guide-line-horizontal-korpus' x1='0' y1='{(height * 0.2).ToString("G", culture)}' x2='{width.ToString("G", culture)}' y2='{(height * 0.2).ToString("G", culture)}' stroke='brown' stroke-width='1' stroke-dasharray='5,5' />");
             svg.AppendLine($"<line id='guide-line-horizontal-liniaSzklenia' x1='0' y1='{(height * 0.4).ToString("G", culture)}' x2='{width.ToString("G", culture)}' y2='{(height * 0.4).ToString("G", culture)}' stroke='#43277c' stroke-width='1' stroke-dasharray='5,5' />");
             svg.AppendLine($"<line id='guide-line-horizontal-okucie' x1='0' y1='{(height * 0.6).ToString("G", culture)}' x2='{width.ToString("G", culture)}' y2='{(height * 0.6).ToString("G", culture)}' stroke='#fadb14' stroke-width='1' stroke-dasharray='5,5' />");
             svg.AppendLine($"<line id='guide-line-horizontal-dormas' x1='0' y1='{(height * 0.8).ToString("G", culture)}' x2='{width.ToString("G", culture)}' y2='{(height * 0.8).ToString("G", culture)}' stroke='#f5222d' stroke-width='1' stroke-dasharray='5,5' />");
             svg.AppendLine($"<line id='guide-line-horizontal-OsSymetrii' x1='0' y1='{(height / 2).ToString("G", culture)}' x2='{width.ToString("G", culture)}' y2='{(height / 2).ToString("G", culture)}' stroke='#ffa726' stroke-width='1' stroke-dasharray='5,5' />");
+
+            svg.AppendLine($"<line id='guide-line-horizontal-dodatkowa6' x1='0' y1='{(height / 2).ToString("G", culture)}' x2='{width.ToString("G", culture)}' y2='{(height / 2).ToString("G", culture)}' stroke='#ffa726' stroke-width='1' stroke-dasharray='5,5' />");
+            svg.AppendLine($"<line id='guide-line-horizontal-dodatkowa7' x1='0' y1='{(height / 2).ToString("G", culture)}' x2='{width.ToString("G", culture)}' y2='{(height / 2).ToString("G", culture)}' stroke='#ffa726' stroke-width='1' stroke-dasharray='5,5' />");
             svg.Append("</svg>");
             string result = svg.ToString();
 
